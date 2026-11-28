@@ -108,7 +108,7 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
       else {
         const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d')!;
         const grad = g.createLinearGradient(0, 0, 640, 360); grad.addColorStop(0, '#5A3FD6'); grad.addColorStop(1, '#00CC6A'); g.fillStyle = grad; g.fillRect(0, 0, 640, 360);
-        await tr.setProcessor(new BackgroundTransformer({ backgroundImagePath: c.toDataURL('image/png') }));
+        await tr.setProcessor(new BackgroundTransformer({ imagePath: c.toDataURL('image/png') }));
       }
     } catch { alert('Processador de fundo indisponível neste navegador.'); }
   }
