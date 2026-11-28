@@ -19,7 +19,7 @@ const BG_PRESETS = [
   { label: 'Biblioteca', url: 'https://images.unsplash.com/photo-1507842217343-583bb7270b66?w=640&q=60' },
   { label: 'Café', url: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=640&q=60' },
   { label: 'Floresta', url: 'https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=640&q=60' },
-  { label: 'Pôr do sol', url: 'https://images.unsplash.com/photo-1495616811223-4d98c6e9c8be?w=640&q=60' },
+  { label: 'Pôr do sol', url: 'https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?w=640&q=60' },
   { label: 'Lago', url: 'https://images.unsplash.com/photo-1439066615861-d1af74d74000?w=640&q=60' },
   { label: 'Deserto', url: 'https://images.unsplash.com/photo-1509316785289-025f5b846b35?w=640&q=60' },
   { label: 'Sala de estar', url: 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=640&q=60' },
@@ -255,7 +255,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
       await processor.init({ inputElement: v, outputCanvas: canvas });
       startPump(v, processor);
       await publishProcessed(canvas);
-    } catch (e: any) { alert('Falha no fundo: ' + (e?.message || e)); }
+    } catch (e: any) { stopProc(); try { await publishRaw(); } catch {} setBg('none'); alert('Falha no fundo: ' + (e?.message || e) + ' — sua câmera foi restaurada.'); }
   }
 
   function onBgFile(e: React.ChangeEvent<HTMLInputElement>) {

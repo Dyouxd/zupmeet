@@ -30,7 +30,7 @@ export default function Dashboard() {
           <h2 className="text-lg font-bold mb-3 text-dyona-dark">⚡ Iniciar Reunião Imediata</h2>
           <div className="flex gap-3">
             <input className="wash-input" placeholder="Nome da sala" value={roomName} onChange={(e) => setRoomName(e.target.value)} />
-            <button onClick={() => roomName.trim() && router.push(`/meeting/${encodeURIComponent(roomName.trim().toLowerCase().replace(/\s+/g, '-'))}`)} className="px-6 py-3 bg-dyona-purple text-white rounded-lg font-bold whitespace-nowrap">Iniciar Agora</button>
+            <button onClick={() => roomName.trim() && (() => { const n = roomName.trim(); const code = Math.random().toString(36).slice(2, 8); router.push(`/meeting/${encodeURIComponent(n.toLowerCase().replace(/\s+/g, '-') + '-' + code)}`); })()} className="px-6 py-3 bg-dyona-purple text-white rounded-lg font-bold whitespace-nowrap">Iniciar Agora</button>
           </div>
         </div>
         <Link href="/schedule" className="block glass p-6 hover:bg-white/70 transition">
