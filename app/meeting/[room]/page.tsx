@@ -249,8 +249,8 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
       stopProc();
       const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 360;
       let processor: any;
-      if (mode === 'blur') processor = BackgroundBlur(12);
-      else if (mode === 'blur2') processor = BackgroundBlur(30);
+      if (mode === 'blur') processor = new BackgroundTransformer({ blurRadius: 12 });
+      else if (mode === 'blur2') processor = new BackgroundTransformer({ blurRadius: 30 });
       else { let path = mode; if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); } processor = new BackgroundTransformer({ imagePath: path }); }
       await processor.init({ inputElement: v, outputCanvas: canvas });
       startPump(v, processor);
