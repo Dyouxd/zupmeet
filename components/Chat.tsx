@@ -8,15 +8,13 @@ function AudioPlayer({ src, duration }: { src: string; duration?: number }) {
   const ref = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [prog, setProg] = useState(0);
-  const toggle = () => { const a = ref.current; if (!a) return; if (playing) { a.pause(); } else { a.play(); } setPlaying(!playing); };
+  const toggle = () => { const a = ref.current; if (!a) return; playing ? a.pause() : a.play(); setPlaying(!playing); };
   return (
     <div className="flex items-center gap-2 min-w-[180px]">
       <audio ref={ref} src={src} onTimeUpdate={(e) => { const a = e.currentTarget; setProg(a.duration ? a.currentTime / a.duration : 0); }} onEnded={() => { setPlaying(false); setProg(0); }} />
       <button onClick={toggle} className="w-9 h-9 rounded-full bg-dyona-purple text-white flex items-center justify-center shrink-0">{playing ? '❚❚' : '▶'}</button>
       <div className="flex-1 h-6 flex items-end gap-[2px]">
-        {Array.from({ length: 24 }).map((_, i) => (
-          <span key={i} className="w-[3px] rounded-full" style={{ height: `${30 + ((i * 37) % 70)}%`, background: i / 24 <= prog ? '#5A3FD6' : '#b9b3c9' }} />
-        ))}
+        {Array.from({ length: 24 }).map((_, i) => (<span key={i} className="w-[3px] rounded-full" style={{ height: `${30 + ((i * 37) % 70)}%`, background: i / 24 <= prog ? '#5A3FD6' : '#b9b3c9' }} />))}
       </div>
       <span className="text-[10px] text-gray-500">{Math.round(duration || 0)}s</span>
     </div>
@@ -28,6 +26,7 @@ export default function Chat({ room, username }: { room: string; username: strin
   const [text, setText] = useState('');
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -35,18 +34,11 @@ export default function Chat({ room, username }: { room: string; username: strin
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    supabase.from('messages').select('*').eq('room', room).order('created_at', { ascending: true }).limit(200)
-      .then(({ data }) => setMsgs((data as Msg[]) || []));
-    const ch = supabase.channel('chat:' + room)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room=eq.${room}` }, (p) => {
-        const m = p.new as Msg;
-        setMsgs((prev) => {
-          const i = prev.findIndex((x) => x.client_id && x.client_id === m.client_id);
-          if (i >= 0) { const c = [...prev]; c[i] = m; return c; }
-          if (prev.some((x) => x.id === m.id)) return prev;
-          return [...prev, m];
-        });
-      }).subscribe();
+    supabase.from('messages').select('*').eq('room', room).order('created_at', { ascending: true }).limit(200).then(({ data }) => setMsgs((data as Msg[]) || []));
+    const ch = supabase.channel('chat:' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room=eq.${room}` }, (p) => {
+      const m = p.new as Msg;
+      setMsgs((prev) => { const i = prev.findIndex((x) => x.client_id && x.client_id === m.client_id); if (i >= 0) { const c = [...prev]; c[i] = m; return c; } if (prev.some((x) => x.id === m.id)) return prev; return [...prev, m]; });
+    }).subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [room]);
 
@@ -54,19 +46,18 @@ export default function Chat({ room, username }: { room: string; username: strin
 
   const send = useCallback(async (type: string, content: string, extra?: Partial<Msg>) => {
     const client_id = Math.random().toString(36).slice(2);
-    const optimistic: Msg = { id: client_id, room, sender: username, type, content, client_id, created_at: new Date().toISOString(), ...extra };
-    setMsgs((p) => [...p, optimistic]);
+    setMsgs((p) => [...p, { id: client_id, room, sender: username, type, content, client_id, created_at: new Date().toISOString(), ...extra }]);
     await supabase.from('messages').insert({ room, sender: username, type, content, client_id, file_name: extra?.file_name || null, duration: extra?.duration || 0 });
   }, [room, username]);
 
   async function sendText() { const t = text.trim(); if (!t) return; setText(''); await send('text', t); }
 
   async function uploadBlob(blob: Blob, name: string, type: string, duration?: number) {
-    setBusy(true);
+    setBusy(true); setErr('');
     const path = `${room}/${Date.now()}-${name}`;
-    const { error } = await supabase.storage.from('chat-media').upload(path, blob, { contentType: blob.type });
+    const { error } = await supabase.storage.from('chat-media').upload(path, blob, { contentType: blob.type, upsert: true });
     setBusy(false);
-    if (error) return;
+    if (error) { setErr('Falha ao enviar arquivo: ' + error.message); return; }
     const { data } = supabase.storage.from('chat-media').getPublicUrl(path);
     await send(type, data.publicUrl, { file_name: name, duration });
   }
@@ -78,34 +69,19 @@ export default function Chat({ room, username }: { room: string; username: strin
       const rec = new MediaRecorder(stream);
       chunksRef.current = []; startRef.current = Date.now();
       rec.ondataavailable = (e) => chunksRef.current.push(e.data);
-      rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        const dur = (Date.now() - startRef.current) / 1000;
-        setRecording(false);
-        await uploadBlob(blob, 'audio.webm', 'audio', dur);
-      };
+      rec.onstop = async () => { stream.getTracks().forEach((t) => t.stop()); const blob = new Blob(chunksRef.current, { type: 'audio/webm' }); const dur = (Date.now() - startRef.current) / 1000; setRecording(false); await uploadBlob(blob, 'audio.webm', 'audio', dur); };
       rec.start(); recRef.current = rec; setRecording(true);
-    } catch { setRecording(false); }
+    } catch { setRecording(false); setErr('Microfone indisponível.'); }
   }
 
-  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0]; if (!f) return;
-    const type = f.type.startsWith('image/') ? 'image' : 'file';
-    await uploadBlob(f, f.name, type);
-    e.target.value = '';
-  }
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) { const f = e.target.files?.[0]; if (!f) return; await uploadBlob(f, f.name, f.type.startsWith('image/') ? 'image' : 'file'); e.target.value = ''; }
 
   return (
     <div className="flex flex-col h-full bg-[#ece5dd]">
-      <style jsx>{`
-        .chat-scroll::-webkit-scrollbar { width: 8px; }
-        .chat-scroll::-webkit-scrollbar-track { background: #ece5dd; }
-        .chat-scroll::-webkit-scrollbar-thumb { background: #7B61FF; border-radius: 8px; }
-        .chat-scroll::-webkit-scrollbar-thumb:hover { background: #5A3FD6; }
-      `}</style>
+      <style jsx>{`.chat-scroll::-webkit-scrollbar{width:8px}.chat-scroll::-webkit-scrollbar-track{background:#ece5dd}.chat-scroll::-webkit-scrollbar-thumb{background:#7B61FF;border-radius:8px}`}</style>
       <div className="chat-scroll flex-1 overflow-y-auto p-3 space-y-2">
         {msgs.map((m) => {
+          if (m.type === 'hand') return (<div key={m.id} className="flex justify-center"><span className="bg-[#fff3c4] text-gray-700 text-xs px-3 py-1 rounded-full shadow">{m.content === 'up' ? `✋ ${m.sender} levantou a mão` : `🖐️ ${m.sender} baixou a mão`}</span></div>);
           const mine = m.sender === username;
           return (
             <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
@@ -113,8 +89,8 @@ export default function Chat({ room, username }: { room: string; username: strin
                 {!mine && <p className="text-[11px] font-bold text-dyona-purpleDark mb-1">{m.sender}</p>}
                 {m.type === 'text' && <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{m.content}</p>}
                 {m.type === 'audio' && <AudioPlayer src={m.content} duration={m.duration} />}
-                {m.type === 'image' && <img src={m.content} alt={m.file_name} className="rounded max-h-48" />}
-                {m.type === 'file' && <a href={m.content} target="_blank" rel="noreferrer" className="text-sm text-dyona-purpleDark underline break-all">📎 {m.file_name}</a>}
+                {m.type === 'image' && <a href={m.content} target="_blank" rel="noreferrer"><img src={m.content} alt={m.file_name} className="rounded max-h-48" /></a>}
+                {m.type === 'file' && <a href={m.content} target="_blank" rel="noreferrer" download={m.file_name} className="text-sm text-dyona-purpleDark underline break-all">📎 {m.file_name}</a>}
                 <p className="text-[10px] text-gray-500 text-right mt-1">{new Date(m.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
               </div>
             </div>
@@ -122,6 +98,7 @@ export default function Chat({ room, username }: { room: string; username: strin
         })}
         <div ref={bottomRef} />
       </div>
+      {err && <p className="text-xs text-red-600 bg-red-50 px-3 py-1">{err}</p>}
       <div className="shrink-0 p-2 bg-[#f0f2f5] flex items-center gap-2">
         <input ref={fileRef} type="file" hidden onChange={onFile} />
         <button onClick={() => fileRef.current?.click()} disabled={busy} className="text-xl text-gray-600">📎</button>

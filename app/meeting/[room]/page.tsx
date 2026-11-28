@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { LiveKitRoom, RoomAudioRenderer, useParticipants, useRoomContext, useTracks } from '@livekit/components-react';
 import { Track } from 'livekit-client';
@@ -11,23 +11,18 @@ import { supabase } from '@/lib/supabaseClient';
 
 function TrackVideo({ trackRef }: { trackRef: any }) {
   const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const el = ref.current; const tr = trackRef?.publication?.track;
-    if (el && tr) { tr.attach(el); return () => { tr.detach(el); }; }
-  }, [trackRef?.publication?.track]);
-  return <video ref={ref} autoPlay playsInline muted={trackRef?.participant?.isLocal} className="w-full h-full object-cover" />;
+  useEffect(() => { const el = ref.current; const tr = trackRef?.publication?.track; if (el && tr) { tr.attach(el); return () => { tr.detach(el); }; } }, [trackRef?.publication?.track]);
+  return <video ref={ref} autoPlay playsInline muted={trackRef?.participant?.isLocal} className="w-full h-full object-contain bg-black" />;
 }
 
 function VideoTile({ p, raised }: { p: any; raised: boolean }) {
   const tracks = useTracks([Track.Source.Camera, Track.Source.ScreenShare]).filter((t: any) => t.participant.sid === p.sid);
   const active = tracks.find((t: any) => t.source === Track.Source.ScreenShare) || tracks.find((t: any) => t.source === Track.Source.Camera);
   return (
-    <div className="relative min-h-0 overflow-hidden rounded-xl bg-[#1a1a2e]">
-      {active ? <TrackVideo trackRef={active} /> : (
-        <div className="w-full h-full flex items-center justify-center text-white text-5xl font-bold bg-gradient-to-br from-dyona-purpleDark to-dyona-darker">{(p.identity || '?').charAt(0).toUpperCase()}</div>
-      )}
+    <div className="relative min-h-0 overflow-hidden rounded-xl bg-black">
+      {active ? <TrackVideo trackRef={active} /> : (<div className="w-full h-full flex items-center justify-center text-white text-5xl font-bold bg-gradient-to-br from-dyona-purpleDark to-dyona-darker">{(p.identity || '?').charAt(0).toUpperCase()}</div>)}
       <div className="absolute bottom-2 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded">{p.identity}{p.isLocal ? ' (você)' : ''}</div>
-      {raised && <div className="absolute top-2 left-2 bg-yellow-400 text-black px-2 py-1 rounded-full text-xs font-bold shadow">✋ Mão levantada</div>}
+      {raised && <div className="absolute bottom-2 right-2 bg-yellow-400 text-black w-7 h-7 rounded-full flex items-center justify-center text-sm shadow">✋</div>}
     </div>
   );
 }
@@ -36,7 +31,6 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const rk = useRoomContext();
   const participants = useParticipants();
   const [hands, setHands] = useState<Record<string, boolean>>({});
-  const [toast, setToast] = useState('');
   const [panel, setPanel] = useState(false);
   const [tab, setTab] = useState<'chat' | 'invite' | 'analise'>('chat');
   const [summary, setSummary] = useState('');
@@ -44,28 +38,16 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [mic, setMic] = useState(true); const [cam, setCam] = useState(true); const [screen, setScreen] = useState(false);
 
   useEffect(() => {
-    const map = new Map<string, any>();
-    participants.forEach((p: any) => {
-      const fn = () => {
-        const v = p.attributes?.handRaised === 'true';
-        setHands((h) => ({ ...h, [p.sid]: v }));
-        if (v && !p.isLocal) setToast(`✋ ${p.identity} levantou a mão`);
-      };
-      map.set(p.sid, fn); p.on('attributesChanged', fn);
-      setHands((h) => ({ ...h, [p.sid]: p.attributes?.handRaised === 'true' }));
-    });
-    return () => { map.forEach((fn, sid) => { const p = participants.find((x: any) => x.sid === sid); p?.off('attributesChanged', fn); }); };
-  }, [participants]);
+    supabase.from('messages').select('sender,content').eq('room', room).eq('type', 'hand').order('created_at', { ascending: true }).then(({ data }) => { const m: Record<string, boolean> = {}; (data || []).forEach((r: any) => { m[r.sender] = r.content === 'up'; }); setHands(m); });
+    const ch = supabase.channel('hands:' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room=eq.${room}` }, (p) => { const m = p.new as any; if (m.type === 'hand') setHands((h) => ({ ...h, [m.sender]: m.content === 'up' })); }).subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [room]);
 
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2500); return () => clearTimeout(t); }, [toast]);
-
-  const toggleHand = () => {
-    const lp = rk.localParticipant; if (!lp) return;
-    const next = !hands[lp.sid];
-    lp.setAttributes({ handRaised: next ? 'true' : 'false' });
-    setHands((h) => ({ ...h, [lp.sid]: next }));
-    setToast(next ? '✋ Você levantou a mão' : 'Você baixou a mão');
-  };
+  async function toggleHand() {
+    const next = !hands[username];
+    setHands((h) => ({ ...h, [username]: next }));
+    await supabase.from('messages').insert({ room, sender: username, type: 'hand', content: next ? 'up' : 'down', client_id: Math.random().toString(36).slice(2) });
+  }
   const toggleMic = () => { const lp = rk.localParticipant; if (!lp) return; const v = !lp.isMicrophoneEnabled; lp.setMicrophoneEnabled(v); setMic(v); };
   const toggleCam = () => { const lp = rk.localParticipant; if (!lp) return; const v = !lp.isCameraEnabled; lp.setCameraEnabled(v); setCam(v); };
   const toggleScreen = async () => { const lp = rk.localParticipant; if (!lp) return; const v = !screen; await lp.setScreenShareEnabled(v); setScreen(v); };
@@ -81,40 +63,33 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const grid = n <= 1 ? 'grid-cols-1' : n === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2';
 
   return (
-    <div className="flex flex-col h-dvh overflow-hidden bg-dyona-darker">
-      {toast && <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 bg-yellow-400 text-black px-4 py-2 rounded-full font-bold text-sm shadow-lg">{toast}</div>}
-      <div className={`flex-1 min-h-0 grid ${grid} auto-rows-fr gap-2 p-2`}>
-        {participants.map((p: any) => <VideoTile key={p.sid} p={p} raised={!!hands[p.sid]} />)}
+    <div className="flex flex-col lg:flex-row h-dvh overflow-hidden bg-dyona-darker">
+      <div className="flex flex-col flex-1 min-h-0">
+        <div className={`flex-1 min-h-0 grid ${grid} auto-rows-fr gap-2 p-2`}>
+          {participants.map((p: any) => <VideoTile key={p.sid} p={p} raised={!!hands[p.identity]} />)}
+        </div>
+        <div className="shrink-0 bg-black/95 px-2 py-2 flex flex-wrap items-center justify-center gap-2 border-t border-white/10">
+          <button onClick={toggleMic} className={`px-3 py-2 rounded-lg text-sm font-bold ${mic ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{mic ? '🎤' : '🔇'}</button>
+          <button onClick={toggleCam} className={`px-3 py-2 rounded-lg text-sm font-bold ${cam ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{cam ? '📷' : '🚫'}</button>
+          <button onClick={toggleScreen} className={`px-3 py-2 rounded-lg text-sm font-bold ${screen ? 'bg-green-600 text-white' : 'bg-white/15 text-white'}`}>🖥️</button>
+          <button onClick={toggleHand} className={`px-3 py-2 rounded-lg text-sm font-bold ${hands[username] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋ Mão</button>
+          <button onClick={() => setPanel(true)} className="lg:hidden px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">💬 Painel</button>
+          <button onClick={genSummary} disabled={loadingSum} className="px-3 py-2 rounded-lg text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊 Resumo'}</button>
+          <button onClick={onExit} className="px-3 py-2 rounded-lg text-sm font-bold bg-red-600 text-white">{isGuest ? '📴 Encerrar' : '📴 Sair'}</button>
+        </div>
       </div>
 
-      <div className="shrink-0 bg-black/95 px-2 py-2 flex flex-wrap items-center justify-center gap-2 border-t border-white/10">
-        <button onClick={toggleMic} className={`px-3 py-2 rounded-lg text-sm font-bold ${mic ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{mic ? '🎤' : '🔇'}</button>
-        <button onClick={toggleCam} className={`px-3 py-2 rounded-lg text-sm font-bold ${cam ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{cam ? '📷' : '🚫'}</button>
-        <button onClick={toggleScreen} className={`px-3 py-2 rounded-lg text-sm font-bold ${screen ? 'bg-green-600 text-white' : 'bg-white/15 text-white'}`}>🖥️</button>
-        <button onClick={toggleHand} className={`px-3 py-2 rounded-lg text-sm font-bold ${hands[rk.localParticipant?.sid || ''] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋ Mão</button>
-        <button onClick={() => setPanel(true)} className="px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">💬 Painel</button>
-        <button onClick={genSummary} disabled={loadingSum} className="px-3 py-2 rounded-lg text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊 Resumo'}</button>
-        <button onClick={onExit} className="px-3 py-2 rounded-lg text-sm font-bold bg-red-600 text-white">{isGuest ? '📴 Encerrar' : '📴 Sair'}</button>
-      </div>
-
-      <aside className={`bg-white flex flex-col ${panel ? 'fixed inset-x-0 bottom-0 h-[60dvh] z-40 rounded-t-2xl shadow-2xl' : 'hidden lg:flex lg:absolute lg:top-0 lg:right-0 lg:h-full lg:w-96 lg:border-l'}`}>
+      <aside className={`bg-white flex flex-col lg:flex lg:w-96 lg:h-full lg:border-l ${panel ? 'fixed inset-x-0 bottom-0 h-[60dvh] z-40 rounded-t-2xl shadow-2xl lg:static lg:h-full lg:rounded-none lg:shadow-none' : 'hidden lg:flex'}`}>
         <div className="flex border-b shrink-0">
           {(['chat', 'invite', 'analise'] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-sm font-bold ${tab === t ? 'text-dyona-purpleDark border-b-2 border-dyona-purpleDark' : 'text-gray-500'}`}>
-              {t === 'chat' ? '💬 Chat' : t === 'invite' ? '🔗 Convites' : '📊 Análise'}
-            </button>
+            <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-sm font-bold ${tab === t ? 'text-dyona-purpleDark border-b-2 border-dyona-purpleDark' : 'text-gray-500'}`}>{t === 'chat' ? '💬 Chat' : t === 'invite' ? '🔗 Convites' : '📊 Análise'}</button>
           ))}
           <button onClick={() => setPanel(false)} className="lg:hidden px-3 text-gray-500 font-bold">✕</button>
         </div>
         <div className="flex-1 min-h-0 overflow-hidden">
           {tab === 'chat' && <Chat room={room} username={username} />}
           {tab === 'invite' && <InviteLink room={room} hostName={username} />}
-          {tab === 'analise' && (
-            <div className="p-4 overflow-y-auto h-full">
-              <h3 className="font-bold mb-2 text-dyona-dark">📊 Resumo Analítico</h3>
-              <p className="text-sm whitespace-pre-wrap text-gray-700">{summary || 'Clique em "📊 Resumo" para gerar o resumo analítico da reunião (mensagens e áudios).'}</p>
-            </div>
-          )}
+          {tab === 'analise' && (<div className="p-4 overflow-y-auto h-full"><h3 className="font-bold mb-2 text-dyona-dark">📊 Resumo Analítico</h3><p className="text-sm whitespace-pre-wrap text-gray-700">{summary || 'Clique em "📊 Resumo" para gerar o resumo analítico da reunião.'}</p></div>)}
         </div>
       </aside>
       <RoomAudioRenderer />
@@ -131,21 +106,11 @@ export default function Meeting() {
   const [username, setUsername] = useState(''); const [joined, setJoined] = useState(false);
   const [showTerms, setShowTerms] = useState(true); const [loadingAuth, setLoadingAuth] = useState(true); const [error, setError] = useState('');
 
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (!isGuest && !data.session) router.push('/auth/login');
-      else if (data.session) setUsername(data.session.user.user_metadata?.full_name || data.session.user.email || 'Participante');
-      setLoadingAuth(false);
-    });
-  }, []);
+  useEffect(() => { supabase.auth.getSession().then(({ data }) => { if (!isGuest && !data.session) router.push('/auth/login'); else if (data.session) setUsername(data.session.user.user_metadata?.full_name || data.session.user.email || 'Participante'); setLoadingAuth(false); }); }, []);
 
   async function join() {
     if (!username.trim()) return; setError('');
-    try {
-      const r = await fetch('/api/livekit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, username }) });
-      const d = await r.json();
-      if (d.token && d.url) { setToken(d.token); setUrl(d.url); setJoined(true); } else setError('Erro ao gerar token.');
-    } catch { setError('Erro de conexão.'); }
+    try { const r = await fetch('/api/livekit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, username }) }); const d = await r.json(); if (d.token && d.url) { setToken(d.token); setUrl(d.url); setJoined(true); } else setError('Erro ao gerar token.'); } catch { setError('Erro de conexão.'); }
   }
 
   if (loadingAuth) return <p className="p-8 text-center text-white">Carregando...</p>;
