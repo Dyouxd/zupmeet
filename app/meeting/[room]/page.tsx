@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { LiveKitRoom, RoomAudioRenderer, useParticipants, useRoomContext, useTracks } from '@livekit/components-react';
 import { Track } from 'livekit-client';
@@ -84,7 +84,36 @@ function Tile({ trackRef, p, raised, busy, label, onPin, big, bgProps }: any) {
   );
 }
 
-function RoomInner({ room, username, isGuest, onExit }: any) {
+function GateTab({ waiting, admitted, onAccept, onReject, onToggleAdmin }: any) {
+  return (
+    <div className="p-3 space-y-4 overflow-y-auto h-full">
+      <div>
+        <h3 className="text-sm font-bold text-yellow-300 mb-2">🕐 Aguardando ({waiting.length})</h3>
+        {waiting.length === 0 && <p className="text-xs text-white/50">Ninguém esperando.</p>}
+        {waiting.map((r: any) => (
+          <div key={r.id} className="flex items-center justify-between gap-2 bg-white/5 rounded-lg px-2 py-2 mb-1">
+            <span className="text-sm text-white truncate">{r.name}</span>
+            <div className="flex gap-1 shrink-0">
+              <button onClick={() => onAccept(r.id)} className="bg-green-600 text-white text-xs px-2 py-1 rounded font-bold">✔ Aceitar</button>
+              <button onClick={() => onReject(r.id)} className="bg-red-600 text-white text-xs px-2 py-1 rounded font-bold">✖</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div>
+        <h3 className="text-sm font-bold text-dyona-green mb-2">✅ Na reunião ({admitted.length})</h3>
+        {admitted.map((r: any) => (
+          <div key={r.id} className="flex items-center justify-between gap-2 bg-white/5 rounded-lg px-2 py-2 mb-1">
+            <span className="text-sm text-white truncate">{r.is_admin ? '👑 ' : ''}{r.name}</span>
+            <button onClick={() => onToggleAdmin(r.id, !r.is_admin)} title={r.is_admin ? 'Remover admin' : 'Tornar admin'} className={`text-xs px-2 py-1 rounded font-bold ${r.is_admin ? 'bg-yellow-400 text-black' : 'bg-white/10 text-white'}`}>👑</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted, onAccept, onReject, onToggleAdmin }: any) {
   const rk = useRoomContext();
   const participants = useParticipants();
   const camTracks = useTracks([Track.Source.Camera]);
@@ -93,7 +122,7 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [busy, setBusy] = useState<Record<string, any>>({});
   const [pinned, setPinned] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [tab, setTab] = useState<'chat' | 'invite'>('chat');
+  const [tab, setTab] = useState<'chat' | 'invite' | 'gate'>('chat');
   const [sumOpen, setSumOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
   const [summary, setSummary] = useState(''); const [loadingSum, setLoadingSum] = useState(false);
@@ -105,22 +134,13 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const chanRef = useRef<any>(null);
   const bgFileRef = useRef<HTMLInputElement>(null);
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const rawMsRef = useRef<MediaStreamTrack | null>(null);
+  const procRef = useRef<{ processor: any; cancel: () => void } | null>(null);
+  const modeRef = useRef<'raw' | 'proc'>('raw');
 
   useEffect(() => { setPanelOpen(typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches); }, []);
   useEffect(() => { if (devOpen) navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {}); }, [devOpen]);
-
-  useEffect(() => {
-    const v = document.createElement('video');
-    v.muted = true; v.playsInline = true; v.style.display = 'none';
-    document.body.appendChild(v); hiddenVideoRef.current = v;
-    return () => { v.remove(); hiddenVideoRef.current = null; };
-  }, []);
-
-  useEffect(() => {
-    const tr = rk.localParticipant.getTrackPublication(Track.Source.Camera)?.track as any;
-    const v = hiddenVideoRef.current;
-    if (tr && v) { tr.attach(v); v.play().catch(() => {}); }
-  }, [camTracks, rk]);
+  useEffect(() => () => { procRef.current?.cancel(); procRef.current?.processor?.destroy?.().catch(() => {}); }, []);
 
   useEffect(() => {
     const ch = supabase.channel('live:' + room, { config: { broadcast: { self: false } } });
@@ -164,18 +184,70 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const toggleScreen = async () => { const lp = rk.localParticipant; if (!lp) return; const v = !screen; await lp.setScreenShareEnabled(v); setScreen(v); };
   async function switchDevice(kind: MediaDeviceKind, id: string) { try { await (rk as any).switchActiveDevice(kind, id); } catch { alert('Não foi possível trocar o dispositivo.'); } }
 
-  async function applyBg(mode: string) {
+  function ensureRaw(): HTMLVideoElement | null {
     const lp = rk.localParticipant;
-    const tr = lp.getTrackPublication(Track.Source.Camera)?.track as any;
-    if (!tr) { alert('Ligue a câmera primeiro para aplicar o fundo.'); return; }
+    if (!rawMsRef.current) {
+      const t = lp.getTrackPublication(Track.Source.Camera)?.track as any;
+      if (!t || !t.mediaStreamTrack) { alert('Ligue a câmera primeiro para aplicar o fundo.'); return null; }
+      rawMsRef.current = t.mediaStreamTrack as MediaStreamTrack;
+    }
+    let v = hiddenVideoRef.current;
+    if (!v) { v = document.createElement('video'); v.muted = true; v.playsInline = true; v.style.display = 'none'; document.body.appendChild(v); hiddenVideoRef.current = v; }
+    if (!v.srcObject) { v.srcObject = new MediaStream([rawMsRef.current]); v.play().catch(() => {}); }
+    return v;
+  }
+
+  function startPump(v: HTMLVideoElement, processor: any, canvas: HTMLCanvasElement) {
+    let id = 0;
+    const loop = () => {
+      if (v.readyState >= 2 && typeof (window as any).VideoFrame !== 'undefined') {
+        try { const f = new (window as any).VideoFrame(v); processor.transform(f, { enqueue: () => {} }).catch(() => {}); } catch {}
+      }
+      id = v.requestVideoFrameCallback(loop);
+    };
+    id = v.requestVideoFrameCallback(loop);
+    procRef.current = { processor, cancel: () => { try { v.cancelVideoFrameCallback(id); } catch {} } };
+  }
+
+  function stopProc() { procRef.current?.cancel(); procRef.current?.processor?.destroy?.().catch(() => {}); procRef.current = null; }
+
+  async function unpublishCamera() {
+    const lp = rk.localParticipant;
+    const pub = lp.getTrackPublication(Track.Source.Camera);
+    if (pub && pub.track) { try { await lp.unpublishTrack(pub.track, pub.track.mediaStreamTrack === rawMsRef.current ? false : true); } catch {} }
+  }
+
+  async function publishProcessed(canvas: HTMLCanvasElement) {
+    if (modeRef.current === 'proc') return;
+    const lp = rk.localParticipant;
+    await unpublishCamera();
+    const msTrack = canvas.captureStream(30).getVideoTracks()[0];
+    await lp.publishTrack(msTrack, { source: Track.Source.Camera });
+    modeRef.current = 'proc';
+  }
+
+  async function publishRaw() {
+    if (modeRef.current === 'raw' || !rawMsRef.current) return;
+    const lp = rk.localParticipant;
+    await unpublishCamera();
+    await lp.publishTrack(rawMsRef.current, { source: Track.Source.Camera });
+    modeRef.current = 'raw';
+  }
+
+  async function applyBg(mode: string) {
     setBg(mode);
     try {
-      if (mode === 'none') { await tr.stopProcessor(); return; }
-      if (mode === 'blur') { await tr.setProcessor(BackgroundBlur(12)); return; }
-      if (mode === 'blur2') { await tr.setProcessor(BackgroundBlur(30)); return; }
-      let path = mode;
-      if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); }
-      await tr.setProcessor(new BackgroundTransformer({ imagePath: path }));
+      if (mode === 'none') { stopProc(); await publishRaw(); return; }
+      const v = ensureRaw(); if (!v) return;
+      stopProc();
+      const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 360;
+      let processor: any;
+      if (mode === 'blur') processor = BackgroundBlur(12);
+      else if (mode === 'blur2') processor = BackgroundBlur(30);
+      else { let path = mode; if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); } processor = new BackgroundTransformer({ imagePath: path }); }
+      await processor.init({ inputElement: v, outputCanvas: canvas });
+      startPump(v, processor, canvas);
+      await publishProcessed(canvas);
     } catch (e: any) { alert('Falha no fundo: ' + (e?.message || e)); }
   }
 
@@ -201,10 +273,19 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const n = participants.length;
   const grid = n <= 1 ? 'grid-cols-1' : n === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2';
   const label = (p: any) => `${p.identity}${p.isLocal ? ' (você)' : ''}`;
+  const tabs: ('chat' | 'invite' | 'gate')[] = isAdmin ? ['chat', 'invite', 'gate'] : ['chat', 'invite'];
 
   return (
     <div className="flex flex-col lg:flex-row h-dvh overflow-hidden bg-dyona-darker">
+      <style jsx>{`@keyframes blinkAlert{0%{background:#FFD400;color:#000}33%{background:#1E90FF;color:#fff}66%{background:#FF2D2D;color:#fff}100%{background:#FFD400;color:#000}}.alert-blink{animation:blinkAlert 1.1s steps(1) infinite}`}</style>
       <input ref={bgFileRef} type="file" accept="image/*" hidden onChange={onBgFile} />
+
+      {isAdmin && waiting.length > 0 && (
+        <button onClick={() => { setTab('gate'); setPanelOpen(true); }} className="alert-blink fixed bottom-4 left-4 z-50 px-4 py-2 rounded-full font-bold shadow-2xl border-2 border-white/40">
+          🔔 {waiting.length} pessoa(s) esperando — ABRIR PORTARIA
+        </button>
+      )}
+
       <div className="flex flex-col flex-1 min-h-0">
         {main ? (
           <div className="flex-1 min-h-0 flex flex-col gap-2 p-2">
@@ -232,17 +313,23 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
       </div>
 
       <aside className={`fixed inset-y-0 right-0 z-40 flex overflow-hidden border-l border-white/10 bg-dyona-darker/85 backdrop-blur-md transition-all duration-300 lg:static lg:z-auto ${panelOpen ? 'w-[85vw] max-w-sm lg:w-96 lg:max-w-none' : 'w-10'}`}>
-        <button onClick={() => setPanelOpen((o) => !o)} title={panelOpen ? 'Encolher chat' : 'Abrir chat'} className="w-10 shrink-0 flex items-center justify-center bg-white/5 hover:bg-white/15 text-white/70 hover:text-white">
+        <button onClick={() => setPanelOpen((o) => !o)} title={panelOpen ? 'Encolher' : 'Abrir'} className="w-10 shrink-0 flex items-center justify-center bg-white/5 hover:bg-white/15 text-white/70 hover:text-white">
           <span className="[writing-mode:vertical-rl] text-xs font-bold tracking-widest">{panelOpen ? '💬 FECHAR' : '💬 CHAT'}</span>
         </button>
         {panelOpen && (
           <div className="flex-1 min-w-0 flex flex-col">
             <div className="flex border-b border-white/10 shrink-0">
-              <button onClick={() => setTab('chat')} className={`flex-1 py-3 text-xs font-bold ${tab === 'chat' ? 'text-dyona-green border-b-2 border-dyona-green' : 'text-white/50 hover:text-white/80'}`}>💬 Chat</button>
-              <button onClick={() => setTab('invite')} className={`flex-1 py-3 text-xs font-bold ${tab === 'invite' ? 'text-dyona-green border-b-2 border-dyona-green' : 'text-white/50 hover:text-white/80'}`}>🔗 Convites</button>
+              {tabs.map((t) => (
+                <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-xs font-bold relative ${tab === t ? 'text-dyona-green border-b-2 border-dyona-green' : 'text-white/50 hover:text-white/80'}`}>
+                  {t === 'chat' ? '💬 Chat' : t === 'invite' ? '🔗 Convites' : '🚪 Portaria'}
+                  {t === 'gate' && waiting.length > 0 && <span className="absolute top-1 right-1 bg-red-600 text-white text-[9px] w-4 h-4 rounded-full flex items-center justify-center">{waiting.length}</span>}
+                </button>
+              ))}
             </div>
             <div className="flex-1 min-h-0 overflow-hidden">
-              {tab === 'chat' ? <Chat room={room} username={username} /> : <InviteLink room={room} hostName={username} />}
+              {tab === 'chat' && <Chat room={room} username={username} />}
+              {tab === 'invite' && <InviteLink room={room} hostName={username} />}
+              {tab === 'gate' && isAdmin && <GateTab waiting={waiting} admitted={admitted} onAccept={onAccept} onReject={onReject} onToggleAdmin={onToggleAdmin} />}
             </div>
           </div>
         )}
@@ -292,20 +379,80 @@ export default function Meeting() {
   const isGuest = search.get('guest') === '1';
   const router = useRouter();
   const [token, setToken] = useState(''); const [url, setUrl] = useState('');
-  const [username, setUsername] = useState(''); const [joined, setJoined] = useState(false);
-  const [showTerms, setShowTerms] = useState(true); const [loadingAuth, setLoadingAuth] = useState(true); const [error, setError] = useState('');
+  const [username, setUsername] = useState('');
+  const [joined, setJoined] = useState(false);
+  const [showTerms, setShowTerms] = useState(true);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [error, setError] = useState('');
+  const [rows, setRows] = useState<any[]>([]);
+  const [gate, setGate] = useState<any>(null);
+  const [gateReady, setGateReady] = useState(false);
 
-  useEffect(() => { supabase.auth.getSession().then(({ data }) => { if (!isGuest && !data.session) router.push('/auth/login'); else if (data.session) setUsername(data.session.user.user_metadata?.full_name || data.session.user.email || 'Participante'); setLoadingAuth(false); }); }, []);
+  const isAdmin = !!gate?.is_admin;
+  const waiting = rows.filter((r) => r.status === 'waiting');
+  const admitted = rows.filter((r) => r.status === 'admitted');
+
+  const fetchRows = useCallback(async () => {
+    const { data } = await supabase.from('lobby').select('*').eq('room', room).order('created_at', { ascending: true });
+    setRows(data || []);
+    return data || [];
+  }, [room]);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      if (!isGuest && !data.session) router.push('/auth/login');
+      else if (data.session) setUsername(data.session.user.user_metadata?.full_name || data.session.user.email || 'Participante');
+      setLoadingAuth(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    const ch = supabase.channel('lobby:' + room).on('postgres_changes', { event: '*', schema: 'public', table: 'lobby', filter: `room=eq.${room}` }, () => { fetchRows(); }).subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [room, fetchRows]);
+
+  useEffect(() => { if (username && gateReady) { const me = rows.find((r) => r.name === username); if (me) setGate(me); } }, [rows, username, gateReady]);
 
   async function join() {
     if (!username.trim()) return; setError('');
-    try { const r = await fetch('/api/livekit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, username }) }); const d = await r.json(); if (d.token && d.url) { setToken(d.token); setUrl(d.url); setJoined(true); } else setError('Erro ao gerar token.'); } catch { setError('Erro de conexão.'); }
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const sched = await supabase.from('scheduled_meetings').select('host_email').eq('room', room).maybeSingle();
+      const forceHost = !!(sess.session && sched.data && sched.data.host_email === sess.session.user.email);
+      const all = await fetchRows();
+      const mine = all.find((r: any) => r.name === username.trim());
+      if (mine) { setGate(mine); }
+      else {
+        const isFirst = all.length === 0;
+        const { data: created, error: e2 } = await supabase.from('lobby').insert({ room, name: username.trim(), status: isFirst || forceHost ? 'admitted' : 'waiting', is_admin: isFirst || forceHost }).select().single();
+        if (e2) { setError('Erro na portaria: ' + e2.message); return; }
+        setGate(created);
+      }
+      setGateReady(true);
+    } catch { setError('Erro de conexão.'); }
   }
+
+  useEffect(() => {
+    if (!gate || joined) return;
+    if (gate.status === 'admitted') {
+      (async () => {
+        try {
+          const r = await fetch('/api/livekit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, username }) });
+          const d = await r.json();
+          if (d.token && d.url) { setToken(d.token); setUrl(d.url); setJoined(true); } else setError('Erro ao gerar token.');
+        } catch { setError('Erro de conexão.'); }
+      })();
+    }
+  }, [gate, joined, room, username]);
+
+  const onAccept = async (id: string) => { await supabase.from('lobby').update({ status: 'admitted' }).eq('id', id); fetchRows(); };
+  const onReject = async (id: string) => { await supabase.from('lobby').update({ status: 'rejected' }).eq('id', id); fetchRows(); };
+  const onToggleAdmin = async (id: string, val: boolean) => { await supabase.from('lobby').update({ is_admin: val }).eq('id', id); fetchRows(); };
 
   if (loadingAuth) return <p className="p-8 text-center text-white">Carregando...</p>;
   if (showTerms) return <TermsModal onAccept={() => setShowTerms(false)} />;
 
-  if (!joined) return (
+  if (!gateReady) return (
     <div className="relative min-h-dvh flex items-center justify-center px-4">
       <button onClick={() => router.push(isGuest ? '/' : '/dashboard')} className="absolute top-4 left-4 px-4 py-2 bg-white rounded-lg text-sm font-semibold shadow">{isGuest ? '← Encerrar' : '← Voltar'}</button>
       <div className="glass p-8 max-w-md w-full text-center">
@@ -318,9 +465,33 @@ export default function Meeting() {
     </div>
   );
 
+  if (gate?.status === 'waiting') return (
+    <div className="min-h-dvh flex items-center justify-center px-4 bg-dyona-darker">
+      <div className="glass p-8 max-w-md w-full text-center">
+        <div className="text-5xl mb-4 animate-pulse">🕐</div>
+        <h1 className="text-xl font-bold text-dyona-dark mb-2">Sala de espera</h1>
+        <p className="text-dyona-dark/70">O anfitrião foi avisado e precisa aceitar sua entrada na sala <b>{room}</b>. Aguarde...</p>
+        <button onClick={() => router.push(isGuest ? '/' : '/dashboard')} className="mt-6 px-4 py-2 bg-white/60 rounded-lg text-sm font-semibold">Cancelar</button>
+      </div>
+    </div>
+  );
+
+  if (gate?.status === 'rejected') return (
+    <div className="min-h-dvh flex items-center justify-center px-4 bg-dyona-darker">
+      <div className="glass p-8 max-w-md w-full text-center">
+        <div className="text-5xl mb-4">❌</div>
+        <h1 className="text-xl font-bold text-dyona-dark mb-2">Entrada não permitida</h1>
+        <p className="text-dyona-dark/70">O anfitrião recusou sua entrada nesta reunião.</p>
+        <button onClick={() => router.push(isGuest ? '/' : '/dashboard')} className="mt-6 px-4 py-2 bg-dyona-purple text-white rounded-lg font-bold">Voltar</button>
+      </div>
+    </div>
+  );
+
+  if (!joined) return <p className="p-8 text-center text-white">Conectando...</p>;
+
   return (
     <LiveKitRoom video audio token={token} serverUrl={url} connect data-lk-theme="default" className="h-dvh">
-      <RoomInner room={room} username={username} isGuest={isGuest} onExit={() => router.push(isGuest ? '/' : '/dashboard')} />
+      <RoomInner room={room} username={username} isGuest={isGuest} onExit={() => router.push(isGuest ? '/' : '/dashboard')} isAdmin={isAdmin} waiting={waiting} admitted={admitted} onAccept={onAccept} onReject={onReject} onToggleAdmin={onToggleAdmin} />
     </LiveKitRoom>
   );
 }
