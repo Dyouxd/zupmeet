@@ -93,7 +93,6 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [busy, setBusy] = useState<Record<string, any>>({});
   const [pinned, setPinned] = useState<string | null>(null);
   const [panel, setPanel] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
   const [tab, setTab] = useState<'chat' | 'invite' | 'analise' | 'config'>('chat');
   const [summary, setSummary] = useState(''); const [loadingSum, setLoadingSum] = useState(false);
   const [mic, setMic] = useState(true); const [cam, setCam] = useState(true); const [screen, setScreen] = useState(false);
@@ -103,6 +102,22 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [bgOpen, setBgOpen] = useState(false);
   const chanRef = useRef<any>(null);
   const bgFileRef = useRef<HTMLInputElement>(null);
+  const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => { setPanel(typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches); }, []);
+
+  useEffect(() => {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.style.display = 'none';
+    document.body.appendChild(v); hiddenVideoRef.current = v;
+    return () => { v.remove(); hiddenVideoRef.current = null; };
+  }, []);
+
+  useEffect(() => {
+    const tr = rk.localParticipant.getTrackPublication(Track.Source.Camera)?.track as any;
+    const v = hiddenVideoRef.current;
+    if (tr && v) { tr.attach(v); v.play().catch(() => {}); }
+  }, [camTracks, rk]);
 
   useEffect(() => {
     const ch = supabase.channel('live:' + room, { config: { broadcast: { self: false } } });
@@ -171,7 +186,7 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   }
 
   async function genSummary() {
-    setLoadingSum(true); setTab('analise'); setPanel(true); setCollapsed(false);
+    setLoadingSum(true); setTab('analise'); setPanel(true);
     try { const r = await fetch('/api/summarize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room }) }); const d = await r.json(); setSummary(d.summary || d.error || 'Nada para resumir.'); }
     catch { setSummary('Erro ao gerar resumo.'); }
     setLoadingSum(false);
@@ -208,45 +223,39 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
           <button onClick={toggleScreen} title="Compartilhar tela" className={`px-3 py-2 rounded-lg text-sm font-bold ${screen ? 'bg-green-600 text-white' : 'bg-white/15 text-white'}`}>🖥️</button>
           <button onClick={toggleHand} title="Levantar a mão" className={`px-3 py-2 rounded-lg text-sm font-bold ${hands[username] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋</button>
           <button onClick={toggleBusy} title="Ficar ocupado (congela imagem)" className={`px-3 py-2 rounded-lg text-sm font-bold ${isBusy ? 'bg-orange-500 text-white' : 'bg-white/15 text-white'}`}>⏸️</button>
-          <button onClick={() => { setTab('config'); setPanel(true); setCollapsed(false); }} title="Dispositivos" className="px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">⚙️</button>
-          <button onClick={() => { setPanel(true); setCollapsed(false); }} title="Abrir painel" className="lg:hidden px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">💬</button>
+          <button onClick={() => { setTab('config'); setPanel(true); }} title="Dispositivos" className="px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">⚙️</button>
+          <button onClick={() => setPanel((p) => !p)} title="Mostrar / esconder painel" className={`px-3 py-2 rounded-lg text-sm font-bold ${panel ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>💬</button>
           <button onClick={genSummary} disabled={loadingSum} title="Resumo analítico" className="px-3 py-2 rounded-lg text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊'}</button>
           <button onClick={onExit} className="px-3 py-2 rounded-lg text-sm font-bold bg-red-600 text-white">{isGuest ? '📴' : '📴 Sair'}</button>
         </div>
       </div>
 
-      <aside className={`bg-white flex flex-col lg:h-full lg:border-l transition-all ${collapsed ? 'lg:w-10' : 'lg:w-96'} ${panel ? 'fixed inset-x-0 bottom-0 h-[60dvh] z-40 rounded-t-2xl shadow-2xl lg:static lg:h-full lg:rounded-none lg:shadow-none' : 'hidden lg:flex'}`}>
-        {collapsed && !panel ? (
-          <button onClick={() => setCollapsed(false)} title="Abrir painel" className="hidden lg:flex w-full h-full items-center justify-center text-dyona-purpleDark text-2xl font-bold hover:bg-gray-100">›</button>
-        ) : (
-          <>
-            <div className="flex border-b shrink-0">
-              {(['chat', 'invite', 'analise', 'config'] as const).map((t) => (
-                <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-xs font-bold ${tab === t ? 'text-dyona-purpleDark border-b-2 border-dyona-purpleDark' : 'text-gray-500'}`}>{t === 'chat' ? '💬' : t === 'invite' ? '🔗' : t === 'analise' ? '📊' : '⚙️'}</button>
-              ))}
-              <button onClick={() => { setCollapsed(true); setPanel(false); }} title="Minimizar painel" className="hidden lg:block px-3 text-gray-500 font-bold hover:bg-gray-100">‹</button>
-              <button onClick={() => setPanel(false)} className="lg:hidden px-3 text-gray-500 font-bold">✕</button>
-            </div>
-            <div className="flex-1 min-h-0 overflow-hidden">
-              {tab === 'chat' && <Chat room={room} username={username} />}
-              {tab === 'invite' && <InviteLink room={room} hostName={username} />}
-              {tab === 'analise' && (<div className="p-4 overflow-y-auto h-full"><h3 className="font-bold mb-2 text-dyona-dark">📊 Resumo Analítico</h3><p className="text-sm whitespace-pre-wrap text-gray-700">{summary || 'Clique em 📊 para gerar o resumo.'}</p></div>)}
-              {tab === 'config' && (
-                <div className="p-4 overflow-y-auto h-full space-y-4">
-                  <h3 className="font-bold text-dyona-dark">⚙️ Dispositivos</h3>
-                  {(['audioinput', 'videoinput', 'audiooutput'] as MediaDeviceKind[]).map((kind) => (
-                    <label key={kind} className="block text-sm">
-                      <span className="text-gray-600">{kind === 'audioinput' ? '🎤 Microfone' : kind === 'videoinput' ? '📷 Câmera' : '🔊 Alto-falante'}</span>
-                      <select onChange={(e) => switchDevice(kind, e.target.value)} className="wash-input mt-1">
-                        {devices.filter((d) => d.kind === kind).map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || kind}</option>)}
-                      </select>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-          </>
-        )}
+      <aside className={`fixed inset-y-0 right-0 z-40 overflow-hidden border-l border-white/10 bg-dyona-darker/85 backdrop-blur-md transition-all duration-300 lg:static lg:z-auto ${panel ? 'translate-x-0 lg:w-96' : 'translate-x-full lg:w-0 lg:translate-x-0'}`}>
+        <div className="flex h-full w-[85vw] max-w-sm flex-col lg:w-96 lg:max-w-none">
+          <div className="flex border-b border-white/10 shrink-0">
+            {(['chat', 'invite', 'analise', 'config'] as const).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-xs font-bold ${tab === t ? 'text-dyona-green border-b-2 border-dyona-green' : 'text-white/50 hover:text-white/80'}`}>{t === 'chat' ? '💬 Chat' : t === 'invite' ? '🔗 Convites' : t === 'analise' ? '📊 Análise' : '⚙️'}</button>
+            ))}
+          </div>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {tab === 'chat' && <Chat room={room} username={username} />}
+            {tab === 'invite' && <InviteLink room={room} hostName={username} />}
+            {tab === 'analise' && (<div className="p-4 overflow-y-auto h-full"><h3 className="font-bold mb-2 text-white">📊 Resumo Analítico</h3><p className="text-sm whitespace-pre-wrap text-white/80">{summary || 'Clique em 📊 para gerar o resumo.'}</p></div>)}
+            {tab === 'config' && (
+              <div className="p-4 overflow-y-auto h-full space-y-4">
+                <h3 className="font-bold text-white">⚙️ Dispositivos</h3>
+                {(['audioinput', 'videoinput', 'audiooutput'] as MediaDeviceKind[]).map((kind) => (
+                  <label key={kind} className="block text-sm">
+                    <span className="text-white/70">{kind === 'audioinput' ? '🎤 Microfone' : kind === 'videoinput' ? '📷 Câmera' : '🔊 Alto-falante'}</span>
+                    <select onChange={(e) => switchDevice(kind, e.target.value)} className="wash-input mt-1">
+                      {devices.filter((d) => d.kind === kind).map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || kind}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </aside>
       <RoomAudioRenderer />
     </div>

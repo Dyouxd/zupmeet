@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/lib/supabaseClient';
 
@@ -14,9 +14,9 @@ function AudioPlayer({ src, duration }: { src: string; duration?: number }) {
       <audio ref={ref} src={src} onTimeUpdate={(e) => { const a = e.currentTarget; setProg(a.duration ? a.currentTime / a.duration : 0); }} onEnded={() => { setPlaying(false); setProg(0); }} />
       <button onClick={toggle} className="w-9 h-9 rounded-full bg-dyona-purple text-white flex items-center justify-center shrink-0">{playing ? '❚❚' : '▶'}</button>
       <div className="flex-1 h-6 flex items-end gap-[2px]">
-        {Array.from({ length: 24 }).map((_, i) => (<span key={i} className="w-[3px] rounded-full" style={{ height: `${30 + ((i * 37) % 70)}%`, background: i / 24 <= prog ? '#5A3FD6' : '#b9b3c9' }} />))}
+        {Array.from({ length: 24 }).map((_, i) => (<span key={i} className="w-[3px] rounded-full" style={{ height: `${30 + ((i * 37) % 70)}%`, background: i / 24 <= prog ? '#00CC6A' : 'rgba(255,255,255,0.25)' }} />))}
       </div>
-      <span className="text-[10px] text-gray-500">{Math.round(duration || 0)}s</span>
+      <span className="text-[10px] text-white/50">{Math.round(duration || 0)}s</span>
     </div>
   );
 }
@@ -82,32 +82,32 @@ export default function Chat({ room, username }: { room: string; username: strin
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) { const f = e.target.files?.[0]; if (!f) return; await uploadBlob(f, f.name, f.type.startsWith('image/') ? 'image' : 'file'); e.target.value = ''; }
 
   return (
-    <div className="flex flex-col h-full bg-[#ece5dd] relative">
-      <style jsx>{`.chat-scroll::-webkit-scrollbar{width:8px}.chat-scroll::-webkit-scrollbar-track{background:#ece5dd}.chat-scroll::-webkit-scrollbar-thumb{background:#7B61FF;border-radius:8px}`}</style>
+    <div className="flex flex-col h-full relative">
+      <style jsx>{`.chat-scroll::-webkit-scrollbar{width:8px}.chat-scroll::-webkit-scrollbar-track{background:transparent}.chat-scroll::-webkit-scrollbar-thumb{background:#7B61FF;border-radius:8px}`}</style>
       <div className="chat-scroll flex-1 overflow-y-auto p-3 space-y-2">
         {msgs.map((m) => {
-          if (m.type === 'hand') return (<div key={m.id} className="flex justify-center"><span className="bg-[#fff3c4] text-gray-700 text-xs px-3 py-1 rounded-full shadow">{m.content === 'up' ? `✋ ${m.sender} levantou a mão` : `🖐️ ${m.sender} baixou a mão`}</span></div>);
+          if (m.type === 'hand') return (<div key={m.id} className="flex justify-center"><span className="bg-yellow-400/20 text-yellow-200 text-xs px-3 py-1 rounded-full">{m.content === 'up' ? `✋ ${m.sender} levantou a mão` : `🖐️ ${m.sender} baixou a mão`}</span></div>);
           const mine = m.sender === username;
           return (
             <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[80%] rounded-lg px-3 py-2 shadow ${mine ? 'bg-[#d9fdd3]' : 'bg-white'}`}>
-                {!mine && <p className="text-[11px] font-bold text-dyona-purpleDark mb-1">{m.sender}</p>}
-                {m.type === 'text' && <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{m.content}</p>}
+              <div className={`max-w-[80%] rounded-lg px-3 py-2 ${mine ? 'bg-dyona-purple/60 text-white' : 'bg-white/10 text-white'}`}>
+                {!mine && <p className="text-[11px] font-bold text-dyona-green mb-1">{m.sender}</p>}
+                {m.type === 'text' && <p className="text-sm whitespace-pre-wrap break-words">{m.content}</p>}
                 {m.type === 'audio' && <AudioPlayer src={m.content} duration={m.duration} />}
                 {m.type === 'image' && <button onClick={() => setView({ url: m.content, name: m.file_name || 'imagem', type: 'image' })}><img src={m.content} alt={m.file_name} className="rounded max-h-48" /></button>}
-                {m.type === 'file' && <button onClick={() => setView({ url: m.content, name: m.file_name || 'arquivo', type: 'file' })} className="text-sm text-dyona-purpleDark underline break-all text-left">📎 {m.file_name}</button>}
-                <p className="text-[10px] text-gray-500 text-right mt-1">{new Date(m.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
+                {m.type === 'file' && <button onClick={() => setView({ url: m.content, name: m.file_name || 'arquivo', type: 'file' })} className="text-sm text-dyona-green underline break-all text-left">📎 {m.file_name}</button>}
+                <p className="text-[10px] text-white/40 text-right mt-1">{new Date(m.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
               </div>
             </div>
           );
         })}
         <div ref={bottomRef} />
       </div>
-      {err && <p className="text-xs text-red-600 bg-red-50 px-3 py-1">{err}</p>}
-      <div className="shrink-0 p-2 bg-[#f0f2f5] flex items-center gap-2">
+      {err && <p className="text-xs text-red-300 bg-red-500/10 px-3 py-1">{err}</p>}
+      <div className="shrink-0 p-2 bg-black/30 flex items-center gap-2">
         <input ref={fileRef} type="file" hidden onChange={onFile} />
-        <button onClick={() => fileRef.current?.click()} disabled={busy} className="text-xl text-gray-600">📎</button>
-        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendText()} placeholder="Mensagem..." className="flex-1 rounded-full px-4 py-2 bg-white text-sm outline-none" />
+        <button onClick={() => fileRef.current?.click()} disabled={busy} className="text-xl text-white/70">📎</button>
+        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendText()} placeholder="Mensagem..." className="flex-1 rounded-full px-4 py-2 bg-white/10 text-white placeholder-white/40 text-sm outline-none" />
         <button onClick={toggleRec} className={`w-10 h-10 rounded-full flex items-center justify-center text-white ${recording ? 'bg-red-600 animate-pulse' : 'bg-dyona-purple'}`}>🎤</button>
         <button onClick={sendText} className="w-10 h-10 rounded-full bg-dyona-green text-dyona-dark flex items-center justify-center">➤</button>
       </div>
