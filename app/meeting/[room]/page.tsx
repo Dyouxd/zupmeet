@@ -37,7 +37,35 @@ function TrackVideo({ trackRef }: { trackRef: any }) {
   return <video ref={ref} autoPlay playsInline muted={trackRef?.participant?.isLocal} className="w-full h-full object-contain bg-black" />;
 }
 
-function Tile({ trackRef, p, raised, busy, label, onPin, big }: any) {
+function BgMenu({ bgProps }: any) {
+  const { open, toggle, apply, bg, upload } = bgProps;
+  return (
+    <div className="absolute top-2 left-2 z-20">
+      <button onClick={toggle} title="Fundo da câmera (desfoque / virtual)" className={`w-8 h-8 rounded text-sm ${open ? 'bg-dyona-purple text-white' : 'bg-black/60 text-white hover:bg-black/80'}`}>🎭</button>
+      {open && (
+        <div className="mt-1 w-44 max-h-72 overflow-y-auto bg-black/90 rounded-lg p-2 space-y-1 border border-white/20">
+          <div className="flex justify-between items-center mb-1">
+            <span className="text-white text-xs font-bold">🎭 Fundo</span>
+            <button onClick={toggle} className="text-white/70 text-xs">✕</button>
+          </div>
+          <button onClick={() => apply('none')} className={`w-full text-left text-xs px-2 py-1 rounded ${bg === 'none' ? 'bg-dyona-purple text-white' : 'text-white hover:bg-white/10'}`}>🚫 Sem fundo</button>
+          <button onClick={() => apply('blur')} className={`w-full text-left text-xs px-2 py-1 rounded ${bg === 'blur' ? 'bg-dyona-purple text-white' : 'text-white hover:bg-white/10'}`}>🌫️ Desfoque leve</button>
+          <button onClick={() => apply('blur2')} className={`w-full text-left text-xs px-2 py-1 rounded ${bg === 'blur2' ? 'bg-dyona-purple text-white' : 'text-white hover:bg-white/10'}`}>🌫️ Desfoque forte</button>
+          <button onClick={upload} className="w-full text-left text-xs px-2 py-1 rounded text-white hover:bg-white/10">📤 Minha imagem</button>
+          <div className="h-px bg-white/20 my-1" />
+          {BG_PRESETS.map((p: any) => (
+            <button key={p.url} onClick={() => apply(p.url)} className={`w-full flex items-center gap-2 px-1 py-1 rounded ${bg === p.url ? 'bg-dyona-purple' : 'hover:bg-white/10'}`}>
+              <img src={p.url} alt={p.label} className="w-8 h-5 object-cover rounded" />
+              <span className="text-white text-xs">{p.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Tile({ trackRef, p, raised, busy, label, onPin, big, bgProps }: any) {
   const ref = useRef<HTMLDivElement>(null);
   return (
     <div ref={ref} className={`relative min-h-0 overflow-hidden rounded-xl bg-black ${big ? 'flex-1' : ''}`}>
@@ -47,6 +75,7 @@ function Tile({ trackRef, p, raised, busy, label, onPin, big }: any) {
       {busy && <div className="absolute inset-0 flex items-center justify-center"><span className="bg-orange-500 text-white px-4 py-2 rounded-full font-bold">⏸️ Ocupado</span></div>}
       <div className="absolute bottom-2 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded">{label}</div>
       {raised && <div className="absolute bottom-2 right-2 bg-yellow-400 text-black w-7 h-7 rounded-full flex items-center justify-center text-sm shadow" title="Mão levantada">✋</div>}
+      {p?.isLocal && bgProps && <BgMenu bgProps={bgProps} />}
       <div className="absolute top-2 right-2 flex gap-1">
         {onPin && <button onClick={onPin} title="Fixar / aumentar este vídeo" className="bg-black/60 hover:bg-black/80 text-white w-7 h-7 rounded text-xs">📌</button>}
         <button onClick={() => ref.current?.requestFullscreen?.()} title="Tela cheia" className="bg-black/60 hover:bg-black/80 text-white w-7 h-7 rounded text-xs">⛶</button>
@@ -71,6 +100,7 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [isBusy, setIsBusy] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [bg, setBg] = useState('none');
+  const [bgOpen, setBgOpen] = useState(false);
   const chanRef = useRef<any>(null);
   const bgFileRef = useRef<HTMLInputElement>(null);
 
@@ -123,11 +153,13 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
     if (!tr) { alert('Ligue a câmera primeiro para aplicar o fundo.'); return; }
     setBg(mode);
     try {
-      if (mode === 'none') await tr.stopProcessor();
-      else if (mode === 'blur') await tr.setProcessor(BackgroundBlur(12));
-      else if (mode === 'blur2') await tr.setProcessor(BackgroundBlur(30));
-      else await tr.setProcessor(new BackgroundTransformer({ imagePath: mode }));
-    } catch { alert('Processador de fundo indisponível neste navegador.'); }
+      if (mode === 'none') { await tr.stopProcessor(); return; }
+      if (mode === 'blur') { await tr.setProcessor(BackgroundBlur(12)); return; }
+      if (mode === 'blur2') { await tr.setProcessor(BackgroundBlur(30)); return; }
+      let path = mode;
+      if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); }
+      await tr.setProcessor(new BackgroundTransformer({ imagePath: path }));
+    } catch (e: any) { alert('Falha no fundo: ' + (e?.message || e)); }
   }
 
   function onBgFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -145,6 +177,7 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
     setLoadingSum(false);
   }
 
+  const bgProps = { open: bgOpen, toggle: () => setBgOpen((o) => !o), apply: applyBg, bg, upload: () => bgFileRef.current?.click() };
   const share = shareTracks[0];
   const pinnedTrack = pinned ? camTracks.find((t: any) => t.participant.sid === pinned) : null;
   const main = share || pinnedTrack;
@@ -154,33 +187,20 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
 
   return (
     <div className="flex flex-col lg:flex-row h-dvh overflow-hidden bg-dyona-darker">
+      <input ref={bgFileRef} type="file" accept="image/*" hidden onChange={onBgFile} />
       <div className="flex flex-col flex-1 min-h-0">
         {main ? (
           <div className="flex-1 min-h-0 flex flex-col gap-2 p-2">
-            <Tile trackRef={main} p={main.participant} raised={!!hands[main.participant.identity]} busy={busy[main.participant.identity]} label={label(main.participant) + (main.source === Track.Source.ScreenShare ? ' • tela' : '')} big onPin={() => setPinned(null)} />
+            <Tile trackRef={main} p={main.participant} raised={!!hands[main.participant.identity]} busy={busy[main.participant.identity]} label={label(main.participant) + (main.source === Track.Source.ScreenShare ? ' • tela' : '')} big onPin={() => setPinned(null)} bgProps={bgProps} />
             <div className="shrink-0 h-24 flex gap-2 overflow-x-auto">
-              {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className="w-36 shrink-0"><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} /></div>); })}
+              {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className="w-36 shrink-0"><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} /></div>); })}
             </div>
           </div>
         ) : (
           <div className={`flex-1 min-h-0 grid ${grid} auto-rows-fr gap-2 p-2`}>
-            {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return <Tile key={p.sid} trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} />; })}
+            {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return <Tile key={p.sid} trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} />; })}
           </div>
         )}
-
-        <div className="shrink-0 bg-black/80 px-2 py-1 flex items-center gap-2 overflow-x-auto border-t border-white/10">
-          <span className="text-white/60 text-xs shrink-0">🎭 Seu fundo:</span>
-          <button onClick={() => applyBg('none')} title="Sem fundo" className={`shrink-0 px-2 py-1 rounded text-xs font-bold ${bg === 'none' ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>🚫</button>
-          <button onClick={() => applyBg('blur')} title="Desfoque leve" className={`shrink-0 px-2 py-1 rounded text-xs font-bold ${bg === 'blur' ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>🌫️</button>
-          <button onClick={() => applyBg('blur2')} title="Desfoque forte" className={`shrink-0 px-2 py-1 rounded text-xs font-bold ${bg === 'blur2' ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>🌫️️</button>
-          <input ref={bgFileRef} type="file" accept="image/*" hidden onChange={onBgFile} />
-          <button onClick={() => bgFileRef.current?.click()} title="Usar sua própria imagem" className="shrink-0 px-2 py-1 rounded text-xs font-bold bg-white/15 text-white">📤</button>
-          {BG_PRESETS.map((p) => (
-            <button key={p.url} onClick={() => applyBg(p.url)} title={p.label} className={`shrink-0 rounded overflow-hidden border-2 ${bg === p.url ? 'border-dyona-green' : 'border-transparent'}`}>
-              <img src={p.url} alt={p.label} className="w-10 h-6 object-cover" />
-            </button>
-          ))}
-        </div>
 
         <div className="shrink-0 bg-black/95 px-2 py-2 flex flex-wrap items-center justify-center gap-2 border-t border-white/10">
           <button onClick={toggleMic} title="Microfone" className={`px-3 py-2 rounded-lg text-sm font-bold ${mic ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{mic ? '🎤' : '🔇'}</button>
