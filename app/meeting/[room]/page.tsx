@@ -16,6 +16,19 @@ const BG_PRESETS = [
   { label: 'Montanhas', url: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=640&q=60' },
   { label: 'Cidade', url: 'https://images.unsplash.com/photo-1477959858617-67f85cf4f1df?w=640&q=60' },
   { label: 'Espaço', url: 'https://images.unsplash.com/photo-1462331940025-496dfbfc7564?w=640&q=60' },
+  { label: 'Biblioteca', url: 'https://images.unsplash.com/photo-1507842217343-583bb7270b66?w=640&q=60' },
+  { label: 'Café', url: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=640&q=60' },
+  { label: 'Floresta', url: 'https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=640&q=60' },
+  { label: 'Pôr do sol', url: 'https://images.unsplash.com/photo-1495616811223-4d98c6e9c8be?w=640&q=60' },
+  { label: 'Lago', url: 'https://images.unsplash.com/photo-1439066615861-d1af74d74000?w=640&q=60' },
+  { label: 'Deserto', url: 'https://images.unsplash.com/photo-1509316785289-025f5b846b35?w=640&q=60' },
+  { label: 'Sala de estar', url: 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=640&q=60' },
+  { label: 'Sala de aula', url: 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=640&q=60' },
+  { label: 'Jardim', url: 'https://images.unsplash.com/photo-1416879595882-3373a0480b5b?w=640&q=60' },
+  { label: 'Neve', url: 'https://images.unsplash.com/photo-1491002052546-bf38f186af56?w=640&q=60' },
+  { label: 'Cachoeira', url: 'https://images.unsplash.com/photo-1432405972618-c60b0225b8f9?w=640&q=60' },
+  { label: 'Abstrato', url: 'https://images.unsplash.com/photo-1550684376-efcbd6e3f031?w=640&q=60' },
+  { label: 'Estúdio', url: 'https://images.unsplash.com/photo-1557683316-973673baf926?w=640&q=60' },
 ];
 
 function TrackVideo({ trackRef }: { trackRef: any }) {
@@ -59,6 +72,7 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [bg, setBg] = useState('none');
   const chanRef = useRef<any>(null);
+  const bgFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const ch = supabase.channel('live:' + room, { config: { broadcast: { self: false } } });
@@ -116,6 +130,14 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
     } catch { alert('Processador de fundo indisponível neste navegador.'); }
   }
 
+  function onBgFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => applyBg(String(r.result));
+    r.readAsDataURL(f);
+    e.target.value = '';
+  }
+
   async function genSummary() {
     setLoadingSum(true); setTab('analise'); setPanel(true); setCollapsed(false);
     try { const r = await fetch('/api/summarize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room }) }); const d = await r.json(); setSummary(d.summary || d.error || 'Nada para resumir.'); }
@@ -146,12 +168,13 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
           </div>
         )}
 
-        {/* BARRA DE FUNDO EMBAIXO DA CÂMERA */}
         <div className="shrink-0 bg-black/80 px-2 py-1 flex items-center gap-2 overflow-x-auto border-t border-white/10">
           <span className="text-white/60 text-xs shrink-0">🎭 Seu fundo:</span>
           <button onClick={() => applyBg('none')} title="Sem fundo" className={`shrink-0 px-2 py-1 rounded text-xs font-bold ${bg === 'none' ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>🚫</button>
           <button onClick={() => applyBg('blur')} title="Desfoque leve" className={`shrink-0 px-2 py-1 rounded text-xs font-bold ${bg === 'blur' ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>🌫️</button>
-          <button onClick={() => applyBg('blur2')} title="Desfoque forte" className={`shrink-0 px-2 py-1 rounded text-xs font-bold ${bg === 'blur2' ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>🌫️🌫️</button>
+          <button onClick={() => applyBg('blur2')} title="Desfoque forte" className={`shrink-0 px-2 py-1 rounded text-xs font-bold ${bg === 'blur2' ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>🌫️️</button>
+          <input ref={bgFileRef} type="file" accept="image/*" hidden onChange={onBgFile} />
+          <button onClick={() => bgFileRef.current?.click()} title="Usar sua própria imagem" className="shrink-0 px-2 py-1 rounded text-xs font-bold bg-white/15 text-white">📤</button>
           {BG_PRESETS.map((p) => (
             <button key={p.url} onClick={() => applyBg(p.url)} title={p.label} className={`shrink-0 rounded overflow-hidden border-2 ${bg === p.url ? 'border-dyona-green' : 'border-transparent'}`}>
               <img src={p.url} alt={p.label} className="w-10 h-6 object-cover" />

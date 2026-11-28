@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/lib/supabaseClient';
 
@@ -21,12 +21,17 @@ function AudioPlayer({ src, duration }: { src: string; duration?: number }) {
   );
 }
 
+async function saveFile(url: string, name: string) {
+  try { const r = await fetch(url); const b = await r.blob(); const u = URL.createObjectURL(b); const a = document.createElement('a'); a.href = u; a.download = name || 'arquivo'; a.click(); URL.revokeObjectURL(u); } catch { window.open(url, '_blank'); }
+}
+
 export default function Chat({ room, username }: { room: string; username: string }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState('');
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [view, setView] = useState<{ url: string; name: string; type: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -57,7 +62,7 @@ export default function Chat({ room, username }: { room: string; username: strin
     const path = `${room}/${Date.now()}-${name}`;
     const { error } = await supabase.storage.from('chat-media').upload(path, blob, { contentType: blob.type, upsert: true });
     setBusy(false);
-    if (error) { setErr('Falha ao enviar arquivo: ' + error.message); return; }
+    if (error) { setErr('Falha ao enviar: ' + error.message); return; }
     const { data } = supabase.storage.from('chat-media').getPublicUrl(path);
     await send(type, data.publicUrl, { file_name: name, duration });
   }
@@ -77,7 +82,7 @@ export default function Chat({ room, username }: { room: string; username: strin
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) { const f = e.target.files?.[0]; if (!f) return; await uploadBlob(f, f.name, f.type.startsWith('image/') ? 'image' : 'file'); e.target.value = ''; }
 
   return (
-    <div className="flex flex-col h-full bg-[#ece5dd]">
+    <div className="flex flex-col h-full bg-[#ece5dd] relative">
       <style jsx>{`.chat-scroll::-webkit-scrollbar{width:8px}.chat-scroll::-webkit-scrollbar-track{background:#ece5dd}.chat-scroll::-webkit-scrollbar-thumb{background:#7B61FF;border-radius:8px}`}</style>
       <div className="chat-scroll flex-1 overflow-y-auto p-3 space-y-2">
         {msgs.map((m) => {
@@ -89,8 +94,8 @@ export default function Chat({ room, username }: { room: string; username: strin
                 {!mine && <p className="text-[11px] font-bold text-dyona-purpleDark mb-1">{m.sender}</p>}
                 {m.type === 'text' && <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{m.content}</p>}
                 {m.type === 'audio' && <AudioPlayer src={m.content} duration={m.duration} />}
-                {m.type === 'image' && <a href={m.content} target="_blank" rel="noreferrer"><img src={m.content} alt={m.file_name} className="rounded max-h-48" /></a>}
-                {m.type === 'file' && <a href={m.content} target="_blank" rel="noreferrer" download={m.file_name} className="text-sm text-dyona-purpleDark underline break-all">📎 {m.file_name}</a>}
+                {m.type === 'image' && <button onClick={() => setView({ url: m.content, name: m.file_name || 'imagem', type: 'image' })}><img src={m.content} alt={m.file_name} className="rounded max-h-48" /></button>}
+                {m.type === 'file' && <button onClick={() => setView({ url: m.content, name: m.file_name || 'arquivo', type: 'file' })} className="text-sm text-dyona-purpleDark underline break-all text-left">📎 {m.file_name}</button>}
                 <p className="text-[10px] text-gray-500 text-right mt-1">{new Date(m.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
               </div>
             </div>
@@ -106,6 +111,27 @@ export default function Chat({ room, username }: { room: string; username: strin
         <button onClick={toggleRec} className={`w-10 h-10 rounded-full flex items-center justify-center text-white ${recording ? 'bg-red-600 animate-pulse' : 'bg-dyona-purple'}`}>🎤</button>
         <button onClick={sendText} className="w-10 h-10 rounded-full bg-dyona-green text-dyona-dark flex items-center justify-center">➤</button>
       </div>
+
+      {view && (
+        <div className="absolute inset-0 z-50 bg-black/90 flex flex-col">
+          <div className="flex items-center justify-between p-3 text-white">
+            <span className="text-sm truncate">{view.name}</span>
+            <div className="flex gap-2">
+              <button onClick={() => saveFile(view.url, view.name)} className="bg-dyona-green text-dyona-dark px-3 py-1 rounded font-bold text-sm" title="Salvar">⬇ Salvar</button>
+              <button onClick={() => setView(null)} className="bg-white/20 px-3 py-1 rounded font-bold text-sm" title="Fechar">✕</button>
+            </div>
+          </div>
+          <div className="flex-1 min-h-0 flex items-center justify-center p-4">
+            {view.type === 'image' ? <img src={view.url} alt={view.name} className="max-h-full max-w-full object-contain rounded" /> : (
+              <div className="bg-white rounded-xl p-8 text-center">
+                <p className="text-5xl mb-3">📄</p>
+                <p className="font-bold text-gray-800 break-all">{view.name}</p>
+                <button onClick={() => saveFile(view.url, view.name)} className="mt-4 bg-dyona-purple text-white px-6 py-2 rounded-lg font-bold">⬇ Baixar arquivo</button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
