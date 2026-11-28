@@ -1,88 +1,133 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/lib/supabaseClient';
 
-type Msg = { id: number; sender: string; content: string; type: 'text' | 'audio' | 'file'; file_url?: string; file_name?: string; created_at: string };
+type Msg = { id: string; room: string; sender: string; type: string; content: string; file_name?: string; duration?: number; client_id?: string; created_at: string };
+
+function AudioPlayer({ src, duration }: { src: string; duration?: number }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [prog, setProg] = useState(0);
+  const toggle = () => { const a = ref.current; if (!a) return; if (playing) { a.pause(); } else { a.play(); } setPlaying(!playing); };
+  return (
+    <div className="flex items-center gap-2 min-w-[180px]">
+      <audio ref={ref} src={src} onTimeUpdate={(e) => { const a = e.currentTarget; setProg(a.duration ? a.currentTime / a.duration : 0); }} onEnded={() => { setPlaying(false); setProg(0); }} />
+      <button onClick={toggle} className="w-9 h-9 rounded-full bg-dyona-purple text-white flex items-center justify-center shrink-0">{playing ? '❚❚' : '▶'}</button>
+      <div className="flex-1 h-6 flex items-end gap-[2px]">
+        {Array.from({ length: 24 }).map((_, i) => (
+          <span key={i} className="w-[3px] rounded-full" style={{ height: `${30 + ((i * 37) % 70)}%`, background: i / 24 <= prog ? '#5A3FD6' : '#b9b3c9' }} />
+        ))}
+      </div>
+      <span className="text-[10px] text-gray-500">{Math.round(duration || 0)}s</span>
+    </div>
+  );
+}
 
 export default function Chat({ room, username }: { room: string; username: string }) {
-  const [messages, setMessages] = useState<Msg[]>([]);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState('');
   const [recording, setRecording] = useState(false);
-  const mediaRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const [busy, setBusy] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const startRef = useRef(0);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    supabase.from('messages').select('*').eq('room', room).order('created_at', { ascending: true }).then(({ data }) => setMessages(data || []));
-    const channel = supabase
-      .channel(`chat-${room}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room=eq.${room}` }, (payload) => {
-        setMessages((prev) => [...prev, payload.new as Msg]);
-      })
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    supabase.from('messages').select('*').eq('room', room).order('created_at', { ascending: true }).limit(200)
+      .then(({ data }) => setMsgs((data as Msg[]) || []));
+    const ch = supabase.channel('chat:' + room)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room=eq.${room}` }, (p) => {
+        const m = p.new as Msg;
+        setMsgs((prev) => {
+          const i = prev.findIndex((x) => x.client_id && x.client_id === m.client_id);
+          if (i >= 0) { const c = [...prev]; c[i] = m; return c; }
+          if (prev.some((x) => x.id === m.id)) return prev;
+          return [...prev, m];
+        });
+      }).subscribe();
+    return () => { supabase.removeChannel(ch); };
   }, [room]);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
 
-  async function sendText() {
-    if (!text.trim()) return;
-    await supabase.from('messages').insert({ room, sender: username, content: text, type: 'text' });
-    setText('');
+  const send = useCallback(async (type: string, content: string, extra?: Partial<Msg>) => {
+    const client_id = Math.random().toString(36).slice(2);
+    const optimistic: Msg = { id: client_id, room, sender: username, type, content, client_id, created_at: new Date().toISOString(), ...extra };
+    setMsgs((p) => [...p, optimistic]);
+    await supabase.from('messages').insert({ room, sender: username, type, content, client_id, file_name: extra?.file_name || null, duration: extra?.duration || 0 });
+  }, [room, username]);
+
+  async function sendText() { const t = text.trim(); if (!t) return; setText(''); await send('text', t); }
+
+  async function uploadBlob(blob: Blob, name: string, type: string, duration?: number) {
+    setBusy(true);
+    const path = `${room}/${Date.now()}-${name}`;
+    const { error } = await supabase.storage.from('chat-media').upload(path, blob, { contentType: blob.type });
+    setBusy(false);
+    if (error) return;
+    const { data } = supabase.storage.from('chat-media').getPublicUrl(path);
+    await send(type, data.publicUrl, { file_name: name, duration });
   }
 
-  async function sendFile(file: File) {
-    const path = `${room}/${Date.now()}-${file.name}`;
-    const { data: upload } = await supabase.storage.from('uploads').upload(path, file);
-    if (!upload) return;
-    const { data: pub } = supabase.storage.from('uploads').getPublicUrl(path);
-    await supabase.from('messages').insert({ room, sender: username, content: file.name, type: 'file', file_url: pub.publicUrl, file_name: file.name, storage_path: path });
+  async function toggleRec() {
+    if (recording) { recRef.current?.stop(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      chunksRef.current = []; startRef.current = Date.now();
+      rec.ondataavailable = (e) => chunksRef.current.push(e.data);
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+        const dur = (Date.now() - startRef.current) / 1000;
+        setRecording(false);
+        await uploadBlob(blob, 'audio.webm', 'audio', dur);
+      };
+      rec.start(); recRef.current = rec; setRecording(true);
+    } catch { setRecording(false); }
   }
 
-  async function startAudio() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const rec = new MediaRecorder(stream);
-    mediaRef.current = rec;
-    chunksRef.current = [];
-    rec.ondataavailable = (e) => chunksRef.current.push(e.data);
-    rec.onstop = async () => {
-      const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-      const path = `${room}/audio-${Date.now()}.webm`;
-      await supabase.storage.from('uploads').upload(path, blob);
-      const { data: pub } = supabase.storage.from('uploads').getPublicUrl(path);
-      await supabase.from('messages').insert({ room, sender: username, content: '🎤 Mensagem de voz', type: 'audio', file_url: pub.publicUrl, storage_path: path });
-      stream.getTracks().forEach((t) => t.stop());
-    };
-    rec.start();
-    setRecording(true);
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]; if (!f) return;
+    const type = f.type.startsWith('image/') ? 'image' : 'file';
+    await uploadBlob(f, f.name, type);
+    e.target.value = '';
   }
-
-  function stopAudio() { mediaRef.current?.stop(); setRecording(false); }
 
   return (
-    <div className="flex flex-col h-full bg-[#ECE5DD]">
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
-        {messages.map((m) => (
-          <div key={m.id} className={`flex ${m.sender === username ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[80%] rounded-lg p-2 text-sm shadow ${m.sender === username ? 'bg-[#DCF8C6]' : 'bg-white'}`}>
-              <p className="text-xs text-gray-500 font-bold">{m.sender}</p>
-              {m.type === 'text' && <p>{m.content}</p>}
-              {m.type === 'audio' && <audio controls src={m.file_url} className="w-full mt-1" />}
-              {m.type === 'file' && <a href={m.file_url} download className="text-primary underline">📎 {m.file_name}</a>}
+    <div className="flex flex-col h-full bg-[#ece5dd]">
+      <style jsx>{`
+        .chat-scroll::-webkit-scrollbar { width: 8px; }
+        .chat-scroll::-webkit-scrollbar-track { background: #ece5dd; }
+        .chat-scroll::-webkit-scrollbar-thumb { background: #7B61FF; border-radius: 8px; }
+        .chat-scroll::-webkit-scrollbar-thumb:hover { background: #5A3FD6; }
+      `}</style>
+      <div className="chat-scroll flex-1 overflow-y-auto p-3 space-y-2">
+        {msgs.map((m) => {
+          const mine = m.sender === username;
+          return (
+            <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[80%] rounded-lg px-3 py-2 shadow ${mine ? 'bg-[#d9fdd3]' : 'bg-white'}`}>
+                {!mine && <p className="text-[11px] font-bold text-dyona-purpleDark mb-1">{m.sender}</p>}
+                {m.type === 'text' && <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{m.content}</p>}
+                {m.type === 'audio' && <AudioPlayer src={m.content} duration={m.duration} />}
+                {m.type === 'image' && <img src={m.content} alt={m.file_name} className="rounded max-h-48" />}
+                {m.type === 'file' && <a href={m.content} target="_blank" rel="noreferrer" className="text-sm text-dyona-purpleDark underline break-all">📎 {m.file_name}</a>}
+                <p className="text-[10px] text-gray-500 text-right mt-1">{new Date(m.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
         <div ref={bottomRef} />
       </div>
-      <div className="p-2 bg-white border-t flex items-center gap-2">
-        <label className="cursor-pointer text-xl" title="Enviar arquivo">
-          📎<input type="file" className="hidden" onChange={(e) => e.target.files?.[0] && sendFile(e.target.files[0])} />
-        </label>
-        <input className="flex-1 p-2 border rounded-full text-sm" placeholder="Mensagem..." value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendText()} />
-        <button onClick={recording ? stopAudio : startAudio} className={`text-xl ${recording ? 'text-red-600 animate-pulse' : ''}`} title="Gravar áudio">
-          {recording ? '⏹️' : '🎤'}
-        </button>
-        <button onClick={sendText} className="text-xl text-primary font-bold" title="Enviar">➤</button>
+      <div className="shrink-0 p-2 bg-[#f0f2f5] flex items-center gap-2">
+        <input ref={fileRef} type="file" hidden onChange={onFile} />
+        <button onClick={() => fileRef.current?.click()} disabled={busy} className="text-xl text-gray-600">📎</button>
+        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendText()} placeholder="Mensagem..." className="flex-1 rounded-full px-4 py-2 bg-white text-sm outline-none" />
+        <button onClick={toggleRec} className={`w-10 h-10 rounded-full flex items-center justify-center text-white ${recording ? 'bg-red-600 animate-pulse' : 'bg-dyona-purple'}`}>🎤</button>
+        <button onClick={sendText} className="w-10 h-10 rounded-full bg-dyona-green text-dyona-dark flex items-center justify-center">➤</button>
       </div>
     </div>
   );

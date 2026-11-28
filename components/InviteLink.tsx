@@ -2,34 +2,37 @@
 import { useState } from 'react';
 
 export default function InviteLink({ room, hostName }: { room: string; hostName: string }) {
-  const [link, setLink] = useState('');
+  const site = process.env.NEXT_PUBLIC_SITE_URL || (typeof window !== 'undefined' ? window.location.origin : '');
+  const link = `${site}/meeting/${room}?guest=1`;
   const [email, setEmail] = useState('');
   const [msg, setMsg] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [sending, setSending] = useState(false);
 
-  async function createInvite() {
-    const res = await fetch('/api/invites', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room, hostName, guestEmail: email || undefined }),
-    });
-    const data = await res.json();
-    setLink(data.inviteLink);
-    setMsg(email ? '✉️ Convite enviado por e-mail (Brevo)!' : '✅ Link criado!');
+  async function copy() { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+
+  async function sendEmail() {
+    if (!email.trim()) { setMsg('Digite um e-mail.'); return; }
+    setSending(true); setMsg('');
+    try {
+      const r = await fetch('/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, hostName, guestEmails: [email.trim()], link }) });
+      const d = await r.json();
+      setMsg(d.ok ? '✅ Convite enviado por e-mail!' : '❌ ' + (d.error || 'Falha ao enviar.'));
+    } catch { setMsg('❌ Erro de conexão.'); }
+    setSending(false);
   }
 
   return (
     <div className="p-4 space-y-3">
-      <h3 className="font-bold">🔗 Convidar (sem cadastro)</h3>
-      <p className="text-xs text-gray-500">Quem abrir o link só precisa digitar o nome para entrar.</p>
-      <input className="w-full p-2 border rounded-lg text-sm" placeholder="E-mail do convidado (opcional)" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <button onClick={createInvite} className="w-full py-2 bg-primary text-white rounded-lg font-bold text-sm">Gerar Convite</button>
-      {link && (
-        <div className="bg-gray-100 p-2 rounded text-xs break-all">
-          {link}
-          <button onClick={() => { navigator.clipboard.writeText(link); setMsg('📋 Copiado!'); }} className="block mt-2 text-primary font-bold">Copiar link</button>
-        </div>
-      )}
-      {msg && <p className="text-sm text-green-600">{msg}</p>}
+      <p className="text-sm text-gray-600">Quem abrir o link só precisa digitar o nome para entrar.</p>
+      <div className="bg-gray-100 rounded-lg p-3 text-xs break-all text-gray-700">{link}</div>
+      <div className="flex gap-2">
+        <button onClick={copy} className="flex-1 py-2 bg-dyona-purple text-white rounded-lg font-bold text-sm">{copied ? '✅ Copiado!' : '📋 Copiar link'}</button>
+        <a href={`https://wa.me/?text=${encodeURIComponent('Entre na minha reunião ZupMeet: ' + link)}`} target="_blank" rel="noreferrer" className="flex-1 py-2 bg-[#25D366] text-white rounded-lg font-bold text-sm text-center">WhatsApp</a>
+      </div>
+      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail do convidado" className="w-full rounded-lg px-3 py-2 bg-gray-100 text-sm outline-none" />
+      <button onClick={sendEmail} disabled={sending} className="w-full py-2 bg-dyona-purpleDark text-white rounded-lg font-bold text-sm disabled:opacity-50">{sending ? 'Enviando...' : '✉️ Enviar por e-mail'}</button>
+      {msg && <p className="text-sm text-center text-gray-700">{msg}</p>}
     </div>
   );
 }
