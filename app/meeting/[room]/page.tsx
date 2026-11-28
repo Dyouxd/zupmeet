@@ -92,8 +92,10 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [hands, setHands] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<Record<string, any>>({});
   const [pinned, setPinned] = useState<string | null>(null);
-  const [panel, setPanel] = useState(false);
-  const [tab, setTab] = useState<'chat' | 'invite' | 'analise' | 'config'>('chat');
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [tab, setTab] = useState<'chat' | 'invite'>('chat');
+  const [sumOpen, setSumOpen] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
   const [summary, setSummary] = useState(''); const [loadingSum, setLoadingSum] = useState(false);
   const [mic, setMic] = useState(true); const [cam, setCam] = useState(true); const [screen, setScreen] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -102,22 +104,15 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [bgOpen, setBgOpen] = useState(false);
   const chanRef = useRef<any>(null);
   const bgFileRef = useRef<HTMLInputElement>(null);
+  const rawRef = useRef<{ track: any; ms: MediaStreamTrack } | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const procRef = useRef<{ processor: any; cancel: () => void } | null>(null);
+  const modeRef = useRef<'raw' | 'proc'>('raw');
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  useEffect(() => { setPanel(typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches); }, []);
-
-  useEffect(() => {
-    const v = document.createElement('video');
-    v.muted = true; v.playsInline = true; v.style.display = 'none';
-    document.body.appendChild(v); hiddenVideoRef.current = v;
-    return () => { v.remove(); hiddenVideoRef.current = null; };
-  }, []);
-
-  useEffect(() => {
-    const tr = rk.localParticipant.getTrackPublication(Track.Source.Camera)?.track as any;
-    const v = hiddenVideoRef.current;
-    if (tr && v) { tr.attach(v); v.play().catch(() => {}); }
-  }, [camTracks, rk]);
+  useEffect(() => { setPanelOpen(typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches); }, []);
+  useEffect(() => { if (devOpen) navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {}); }, [devOpen]);
+  useEffect(() => () => { procRef.current?.cancel(); procRef.current?.processor?.destroy?.().catch(() => {}); }, []);
 
   useEffect(() => {
     const ch = supabase.channel('live:' + room, { config: { broadcast: { self: false } } });
@@ -127,8 +122,6 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
     supabase.from('messages').select('sender,content').eq('room', room).eq('type', 'hand').order('created_at', { ascending: true }).then(({ data }) => { const m: Record<string, boolean> = {}; (data || []).forEach((r: any) => { m[r.sender] = r.content === 'up'; }); setHands(m); });
     return () => { supabase.removeChannel(ch); };
   }, [room]);
-
-  useEffect(() => { if (tab === 'config') navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {}); }, [tab]);
 
   const broadcast = (event: string, payload: any) => chanRef.current?.send({ type: 'broadcast', event, payload });
 
@@ -163,17 +156,66 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const toggleScreen = async () => { const lp = rk.localParticipant; if (!lp) return; const v = !screen; await lp.setScreenShareEnabled(v); setScreen(v); };
   async function switchDevice(kind: MediaDeviceKind, id: string) { try { await (rk as any).switchActiveDevice(kind, id); } catch { alert('Não foi possível trocar o dispositivo.'); } }
 
+  function ensureRaw(): HTMLVideoElement | null {
+    const lp = rk.localParticipant;
+    if (!rawRef.current) {
+      const t = lp.getTrackPublication(Track.Source.Camera)?.track as any;
+      if (!t) { alert('Ligue a câmera primeiro para aplicar o fundo.'); return null; }
+      rawRef.current = { track: t, ms: t.mediaStreamTrack as MediaStreamTrack };
+    }
+    let v = hiddenVideoRef.current;
+    if (!v) { v = document.createElement('video'); v.muted = true; v.playsInline = true; v.style.display = 'none'; document.body.appendChild(v); hiddenVideoRef.current = v; }
+    if (!v.srcObject) { v.srcObject = new MediaStream([rawRef.current.ms]); v.play().catch(() => {}); }
+    return v;
+  }
+
+  function startPump(v: HTMLVideoElement, processor: any) {
+    const canvas = canvasRef.current!;
+    let id = 0;
+    const loop = () => {
+      if (v.readyState >= 2 && typeof (window as any).VideoFrame !== 'undefined') {
+        try { const f = new (window as any).VideoFrame(v); processor.transform(f, { enqueue: () => {} }).catch(() => {}); } catch {}
+      }
+      id = v.requestVideoFrameCallback(loop);
+    };
+    id = v.requestVideoFrameCallback(loop);
+    procRef.current = { processor, cancel: () => v.cancelVideoFrameCallback(id) };
+  }
+
+  function stopProc() { procRef.current?.cancel(); procRef.current?.processor?.destroy?.().catch(() => {}); procRef.current = null; }
+
+  async function publishProcessed(canvas: HTMLCanvasElement) {
+    const lp = rk.localParticipant;
+    if (modeRef.current === 'proc' || !rawRef.current) return;
+    const msTrack = canvas.captureStream(30).getVideoTracks()[0];
+    await lp.unpublishTrack(rawRef.current.track, false);
+    await lp.publishTrack(msTrack, { source: Track.Source.Camera });
+    modeRef.current = 'proc';
+  }
+
+  async function publishRaw() {
+    const lp = rk.localParticipant;
+    if (modeRef.current === 'raw' || !rawRef.current) return;
+    const cur = lp.getTrackPublication(Track.Source.Camera)?.track as any;
+    if (cur) await lp.unpublishTrack(cur, true);
+    await lp.publishTrack(rawRef.current.ms, { source: Track.Source.Camera });
+    modeRef.current = 'raw';
+  }
+
   async function applyBg(mode: string) {
-    const tr = rk.localParticipant.getTrackPublication(Track.Source.Camera)?.track as any;
-    if (!tr) { alert('Ligue a câmera primeiro para aplicar o fundo.'); return; }
     setBg(mode);
     try {
-      if (mode === 'none') { await tr.stopProcessor(); return; }
-      if (mode === 'blur') { await tr.setProcessor(BackgroundBlur(12)); return; }
-      if (mode === 'blur2') { await tr.setProcessor(BackgroundBlur(30)); return; }
-      let path = mode;
-      if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); }
-      await tr.setProcessor(new BackgroundTransformer({ imagePath: path }));
+      if (mode === 'none') { stopProc(); await publishRaw(); return; }
+      const v = ensureRaw(); if (!v) return;
+      if (!canvasRef.current) { const c = document.createElement('canvas'); c.width = 640; c.height = 360; canvasRef.current = c; }
+      stopProc();
+      let processor: any;
+      if (mode === 'blur') processor = BackgroundBlur(12);
+      else if (mode === 'blur2') processor = BackgroundBlur(30);
+      else { let path = mode; if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); } processor = new BackgroundTransformer({ imagePath: path }); }
+      await processor.init({ inputElement: v, outputCanvas: canvasRef.current });
+      startPump(v, processor);
+      await publishProcessed(canvasRef.current);
     } catch (e: any) { alert('Falha no fundo: ' + (e?.message || e)); }
   }
 
@@ -186,7 +228,7 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   }
 
   async function genSummary() {
-    setLoadingSum(true); setTab('analise'); setPanel(true);
+    setLoadingSum(true); setSumOpen(true);
     try { const r = await fetch('/api/summarize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room }) }); const d = await r.json(); setSummary(d.summary || d.error || 'Nada para resumir.'); }
     catch { setSummary('Erro ao gerar resumo.'); }
     setLoadingSum(false);
@@ -223,40 +265,63 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
           <button onClick={toggleScreen} title="Compartilhar tela" className={`px-3 py-2 rounded-lg text-sm font-bold ${screen ? 'bg-green-600 text-white' : 'bg-white/15 text-white'}`}>🖥️</button>
           <button onClick={toggleHand} title="Levantar a mão" className={`px-3 py-2 rounded-lg text-sm font-bold ${hands[username] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋</button>
           <button onClick={toggleBusy} title="Ficar ocupado (congela imagem)" className={`px-3 py-2 rounded-lg text-sm font-bold ${isBusy ? 'bg-orange-500 text-white' : 'bg-white/15 text-white'}`}>⏸️</button>
-          <button onClick={() => { setTab('config'); setPanel(true); }} title="Dispositivos" className="px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">⚙️</button>
-          <button onClick={() => setPanel((p) => !p)} title="Mostrar / esconder painel" className={`px-3 py-2 rounded-lg text-sm font-bold ${panel ? 'bg-dyona-purple text-white' : 'bg-white/15 text-white'}`}>💬</button>
+          <button onClick={() => setDevOpen(true)} title="Dispositivos" className="px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">⚙️</button>
           <button onClick={genSummary} disabled={loadingSum} title="Resumo analítico" className="px-3 py-2 rounded-lg text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊'}</button>
           <button onClick={onExit} className="px-3 py-2 rounded-lg text-sm font-bold bg-red-600 text-white">{isGuest ? '📴' : '📴 Sair'}</button>
         </div>
       </div>
 
-      <aside className={`fixed inset-y-0 right-0 z-40 overflow-hidden border-l border-white/10 bg-dyona-darker/85 backdrop-blur-md transition-all duration-300 lg:static lg:z-auto ${panel ? 'translate-x-0 lg:w-96' : 'translate-x-full lg:w-0 lg:translate-x-0'}`}>
-        <div className="flex h-full w-[85vw] max-w-sm flex-col lg:w-96 lg:max-w-none">
-          <div className="flex border-b border-white/10 shrink-0">
-            {(['chat', 'invite', 'analise', 'config'] as const).map((t) => (
-              <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-xs font-bold ${tab === t ? 'text-dyona-green border-b-2 border-dyona-green' : 'text-white/50 hover:text-white/80'}`}>{t === 'chat' ? '💬 Chat' : t === 'invite' ? '🔗 Convites' : t === 'analise' ? '📊 Análise' : '⚙️'}</button>
-            ))}
+      {/* FITA LATERAL (expande / encolhe) */}
+      <aside className={`fixed inset-y-0 right-0 z-40 flex overflow-hidden border-l border-white/10 bg-dyona-darker/85 backdrop-blur-md transition-all duration-300 lg:static lg:z-auto ${panelOpen ? 'w-[85vw] max-w-sm lg:w-96 lg:max-w-none' : 'w-10'}`}>
+        <button onClick={() => setPanelOpen((o) => !o)} title={panelOpen ? 'Encolher chat' : 'Abrir chat'} className="w-10 shrink-0 flex items-center justify-center bg-white/5 hover:bg-white/15 text-white/70 hover:text-white">
+          <span className="[writing-mode:vertical-rl] text-xs font-bold tracking-widest">{panelOpen ? '💬 FECHAR' : '💬 CHAT'}</span>
+        </button>
+        {panelOpen && (
+          <div className="flex-1 min-w-0 flex flex-col">
+            <div className="flex border-b border-white/10 shrink-0">
+              <button onClick={() => setTab('chat')} className={`flex-1 py-3 text-xs font-bold ${tab === 'chat' ? 'text-dyona-green border-b-2 border-dyona-green' : 'text-white/50 hover:text-white/80'}`}>💬 Chat</button>
+              <button onClick={() => setTab('invite')} className={`flex-1 py-3 text-xs font-bold ${tab === 'invite' ? 'text-dyona-green border-b-2 border-dyona-green' : 'text-white/50 hover:text-white/80'}`}>🔗 Convites</button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {tab === 'chat' ? <Chat room={room} username={username} /> : <InviteLink room={room} hostName={username} />}
+            </div>
           </div>
-          <div className="flex-1 min-h-0 overflow-hidden">
-            {tab === 'chat' && <Chat room={room} username={username} />}
-            {tab === 'invite' && <InviteLink room={room} hostName={username} />}
-            {tab === 'analise' && (<div className="p-4 overflow-y-auto h-full"><h3 className="font-bold mb-2 text-white">📊 Resumo Analítico</h3><p className="text-sm whitespace-pre-wrap text-white/80">{summary || 'Clique em 📊 para gerar o resumo.'}</p></div>)}
-            {tab === 'config' && (
-              <div className="p-4 overflow-y-auto h-full space-y-4">
-                <h3 className="font-bold text-white">⚙️ Dispositivos</h3>
-                {(['audioinput', 'videoinput', 'audiooutput'] as MediaDeviceKind[]).map((kind) => (
-                  <label key={kind} className="block text-sm">
-                    <span className="text-white/70">{kind === 'audioinput' ? '🎤 Microfone' : kind === 'videoinput' ? '📷 Câmera' : '🔊 Alto-falante'}</span>
-                    <select onChange={(e) => switchDevice(kind, e.target.value)} className="wash-input mt-1">
-                      {devices.filter((d) => d.kind === kind).map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || kind}</option>)}
-                    </select>
-                  </label>
-                ))}
-              </div>
-            )}
+        )}
+      </aside>
+
+      {sumOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setSumOpen(false)}>
+          <div className="bg-dyona-darker border border-white/20 rounded-xl max-w-lg w-full p-6 max-h-[80vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-3">
+              <h3 className="font-bold text-white">📊 Resumo Analítico</h3>
+              <button onClick={() => setSumOpen(false)} className="text-white/60 hover:text-white">✕</button>
+            </div>
+            <p className="text-sm whitespace-pre-wrap text-white/80">{summary || 'Gerando...'}</p>
           </div>
         </div>
-      </aside>
+      )}
+
+      {devOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setDevOpen(false)}>
+          <div className="bg-dyona-darker border border-white/20 rounded-xl max-w-md w-full p-6" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold text-white">⚙️ Dispositivos</h3>
+              <button onClick={() => setDevOpen(false)} className="text-white/60 hover:text-white">✕</button>
+            </div>
+            <div className="space-y-3">
+              {(['audioinput', 'videoinput', 'audiooutput'] as MediaDeviceKind[]).map((kind) => (
+                <label key={kind} className="block text-sm">
+                  <span className="text-white/70">{kind === 'audioinput' ? '🎤 Microfone' : kind === 'videoinput' ? '📷 Câmera' : '🔊 Alto-falante'}</span>
+                  <select onChange={(e) => switchDevice(kind, e.target.value)} className="wash-input mt-1">
+                    {devices.filter((d) => d.kind === kind).map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || kind}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       <RoomAudioRenderer />
     </div>
   );
