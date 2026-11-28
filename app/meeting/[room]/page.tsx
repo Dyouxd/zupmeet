@@ -1,8 +1,9 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { LiveKitRoom, RoomAudioRenderer, useParticipants, useRoomContext, useTracks } from '@livekit/components-react';
 import { Track } from 'livekit-client';
+import { BackgroundBlur, BackgroundTransformer } from '@livekit/track-processors';
 import '@livekit/components-styles';
 import Chat from '@/components/Chat';
 import InviteLink from '@/components/InviteLink';
@@ -15,14 +16,21 @@ function TrackVideo({ trackRef }: { trackRef: any }) {
   return <video ref={ref} autoPlay playsInline muted={trackRef?.participant?.isLocal} className="w-full h-full object-contain bg-black" />;
 }
 
-function VideoTile({ p, raised }: { p: any; raised: boolean }) {
-  const tracks = useTracks([Track.Source.Camera, Track.Source.ScreenShare]).filter((t: any) => t.participant.sid === p.sid);
-  const active = tracks.find((t: any) => t.source === Track.Source.ScreenShare) || tracks.find((t: any) => t.source === Track.Source.Camera);
+function Tile({ trackRef, p, raised, busy, label, onPin, big }: any) {
+  const ref = useRef<HTMLDivElement>(null);
+  const fs = () => { ref.current?.requestFullscreen?.(); };
   return (
-    <div className="relative min-h-0 overflow-hidden rounded-xl bg-black">
-      {active ? <TrackVideo trackRef={active} /> : (<div className="w-full h-full flex items-center justify-center text-white text-5xl font-bold bg-gradient-to-br from-dyona-purpleDark to-dyona-darker">{(p.identity || '?').charAt(0).toUpperCase()}</div>)}
-      <div className="absolute bottom-2 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded">{p.identity}{p.isLocal ? ' (você)' : ''}</div>
+    <div ref={ref} data-tile className={`relative min-h-0 overflow-hidden rounded-xl bg-black ${big ? 'flex-1' : ''}`}>
+      {busy?.frame ? (<img src={busy.frame} className="w-full h-full object-contain opacity-70" alt="" />)
+        : trackRef ? <TrackVideo trackRef={trackRef} />
+        : (<div className="w-full h-full flex items-center justify-center text-white text-5xl font-bold bg-gradient-to-br from-dyona-purpleDark to-dyona-darker">{(p?.identity || '?').charAt(0).toUpperCase()}</div>)}
+      {busy && <div className="absolute inset-0 flex items-center justify-center"><span className="bg-orange-500 text-white px-4 py-2 rounded-full font-bold">⏸️ Ocupado</span></div>}
+      <div className="absolute bottom-2 left-2 bg-black/60 text-white text-xs px-2 py-1 rounded">{label}</div>
       {raised && <div className="absolute bottom-2 right-2 bg-yellow-400 text-black w-7 h-7 rounded-full flex items-center justify-center text-sm shadow">✋</div>}
+      <div className="absolute top-2 right-2 flex gap-1">
+        {onPin && <button onClick={onPin} className="bg-black/60 text-white w-7 h-7 rounded text-xs"></button>}
+        <button onClick={fs} className="bg-black/60 text-white w-7 h-7 rounded text-xs">⛶</button>
+      </div>
     </div>
   );
 }
@@ -30,27 +38,80 @@ function VideoTile({ p, raised }: { p: any; raised: boolean }) {
 function RoomInner({ room, username, isGuest, onExit }: any) {
   const rk = useRoomContext();
   const participants = useParticipants();
+  const camTracks = useTracks([Track.Source.Camera]);
+  const shareTracks = useTracks([Track.Source.ScreenShare]);
   const [hands, setHands] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState<Record<string, any>>({});
+  const [pinned, setPinned] = useState<string | null>(null);
   const [panel, setPanel] = useState(false);
-  const [tab, setTab] = useState<'chat' | 'invite' | 'analise'>('chat');
-  const [summary, setSummary] = useState('');
-  const [loadingSum, setLoadingSum] = useState(false);
+  const [tab, setTab] = useState<'chat' | 'invite' | 'analise' | 'config'>('chat');
+  const [summary, setSummary] = useState(''); const [loadingSum, setLoadingSum] = useState(false);
   const [mic, setMic] = useState(true); const [cam, setCam] = useState(true); const [screen, setScreen] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [bg, setBg] = useState('none');
+  const chanRef = useRef<any>(null);
 
   useEffect(() => {
+    const ch = supabase.channel('live:' + room, { config: { broadcast: { self: false } } });
+    ch.on('broadcast', { event: 'hand' }, ({ payload }) => setHands((h) => ({ ...h, [payload.sender]: payload.up })));
+    ch.on('broadcast', { event: 'busy' }, ({ payload }) => setBusy((b) => ({ ...b, [payload.sender]: payload.on ? { frame: payload.frame } : undefined })));
+    ch.subscribe(); chanRef.current = ch;
     supabase.from('messages').select('sender,content').eq('room', room).eq('type', 'hand').order('created_at', { ascending: true }).then(({ data }) => { const m: Record<string, boolean> = {}; (data || []).forEach((r: any) => { m[r.sender] = r.content === 'up'; }); setHands(m); });
-    const ch = supabase.channel('hands:' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room=eq.${room}` }, (p) => { const m = p.new as any; if (m.type === 'hand') setHands((h) => ({ ...h, [m.sender]: m.content === 'up' })); }).subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [room]);
+
+  useEffect(() => { if (tab === 'config') navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {}); }, [tab]);
+
+  const broadcast = (event: string, payload: any) => chanRef.current?.send({ type: 'broadcast', event, payload });
 
   async function toggleHand() {
     const next = !hands[username];
     setHands((h) => ({ ...h, [username]: next }));
+    broadcast('hand', { sender: username, up: next });
     await supabase.from('messages').insert({ room, sender: username, type: 'hand', content: next ? 'up' : 'down', client_id: Math.random().toString(36).slice(2) });
   }
+
+  async function toggleBusy() {
+    const lp = rk.localParticipant; if (!lp) return;
+    if (!isBusy) {
+      let frame = '';
+      try {
+        const tr = lp.getTrackPublication(Track.Source.Camera)?.track as any;
+        const ms = tr?.mediaStreamTrack;
+        if (ms) { const v = document.createElement('video'); v.srcObject = new MediaStream([ms]); await v.play(); const c = document.createElement('canvas'); c.width = 320; c.height = 180; c.getContext('2d')?.drawImage(v, 0, 0, 320, 180); frame = c.toDataURL('image/jpeg', 0.6); v.srcObject = null; }
+      } catch {}
+      await lp.setCameraEnabled(false); setCam(false); setIsBusy(true);
+      setBusy((b) => ({ ...b, [username]: { frame } }));
+      broadcast('busy', { sender: username, on: true, frame });
+    } else {
+      await lp.setCameraEnabled(true); setCam(true); setIsBusy(false);
+      setBusy((b) => ({ ...b, [username]: undefined }));
+      broadcast('busy', { sender: username, on: false });
+    }
+  }
+
   const toggleMic = () => { const lp = rk.localParticipant; if (!lp) return; const v = !lp.isMicrophoneEnabled; lp.setMicrophoneEnabled(v); setMic(v); };
   const toggleCam = () => { const lp = rk.localParticipant; if (!lp) return; const v = !lp.isCameraEnabled; lp.setCameraEnabled(v); setCam(v); };
   const toggleScreen = async () => { const lp = rk.localParticipant; if (!lp) return; const v = !screen; await lp.setScreenShareEnabled(v); setScreen(v); };
+
+  async function switchDevice(kind: MediaDeviceKind, id: string) { try { await (rk as any).switchActiveDevice(kind, id); } catch (e) { alert('Não foi possível trocar o dispositivo.'); } }
+
+  async function applyBg(mode: string) {
+    setBg(mode);
+    const tr = rk.localParticipant.getTrackPublication(Track.Source.Camera)?.track as any;
+    if (!tr) return;
+    try {
+      if (mode === 'none') await tr.stopProcessor();
+      else if (mode === 'blur') await tr.setProcessor(BackgroundBlur(12));
+      else if (mode === 'blur2') await tr.setProcessor(BackgroundBlur(30));
+      else {
+        const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d')!;
+        const grad = g.createLinearGradient(0, 0, 640, 360); grad.addColorStop(0, '#5A3FD6'); grad.addColorStop(1, '#00CC6A'); g.fillStyle = grad; g.fillRect(0, 0, 640, 360);
+        await tr.setProcessor(BackgroundTransformer({ backgroundImagePath: c.toDataURL('image/png') }));
+      }
+    } catch { alert('Processador de fundo indisponível neste navegador.'); }
+  }
 
   async function genSummary() {
     setLoadingSum(true); setTab('analise'); setPanel(true);
@@ -59,37 +120,72 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
     setLoadingSum(false);
   }
 
+  const share = shareTracks[0];
+  const pinnedTrack = pinned ? camTracks.find((t: any) => t.participant.sid === pinned) : null;
+  const main = share || pinnedTrack;
   const n = participants.length;
   const grid = n <= 1 ? 'grid-cols-1' : n === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2';
+  const label = (p: any) => `${p.identity}${p.isLocal ? ' (você)' : ''}`;
 
   return (
     <div className="flex flex-col lg:flex-row h-dvh overflow-hidden bg-dyona-darker">
       <div className="flex flex-col flex-1 min-h-0">
-        <div className={`flex-1 min-h-0 grid ${grid} auto-rows-fr gap-2 p-2`}>
-          {participants.map((p: any) => <VideoTile key={p.sid} p={p} raised={!!hands[p.identity]} />)}
-        </div>
+        {main ? (
+          <div className="flex-1 min-h-0 flex flex-col gap-2 p-2">
+            <Tile trackRef={main} p={main.participant} raised={!!hands[main.participant.identity]} busy={busy[main.participant.identity]} label={label(main.participant) + (main.source === Track.Source.ScreenShare ? ' • tela' : '')} big onPin={() => setPinned(null)} />
+            <div className="shrink-0 h-24 flex gap-2 overflow-x-auto">
+              {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className="w-36 shrink-0"><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} /></div>); })}
+            </div>
+          </div>
+        ) : (
+          <div className={`flex-1 min-h-0 grid ${grid} auto-rows-fr gap-2 p-2`}>
+            {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return <Tile key={p.sid} trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} />; })}
+          </div>
+        )}
+
         <div className="shrink-0 bg-black/95 px-2 py-2 flex flex-wrap items-center justify-center gap-2 border-t border-white/10">
           <button onClick={toggleMic} className={`px-3 py-2 rounded-lg text-sm font-bold ${mic ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{mic ? '🎤' : '🔇'}</button>
           <button onClick={toggleCam} className={`px-3 py-2 rounded-lg text-sm font-bold ${cam ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{cam ? '📷' : '🚫'}</button>
           <button onClick={toggleScreen} className={`px-3 py-2 rounded-lg text-sm font-bold ${screen ? 'bg-green-600 text-white' : 'bg-white/15 text-white'}`}>🖥️</button>
-          <button onClick={toggleHand} className={`px-3 py-2 rounded-lg text-sm font-bold ${hands[username] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋ Mão</button>
-          <button onClick={() => setPanel(true)} className="lg:hidden px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">💬 Painel</button>
-          <button onClick={genSummary} disabled={loadingSum} className="px-3 py-2 rounded-lg text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊 Resumo'}</button>
-          <button onClick={onExit} className="px-3 py-2 rounded-lg text-sm font-bold bg-red-600 text-white">{isGuest ? '📴 Encerrar' : '📴 Sair'}</button>
+          <button onClick={toggleHand} className={`px-3 py-2 rounded-lg text-sm font-bold ${hands[username] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋</button>
+          <button onClick={toggleBusy} className={`px-3 py-2 rounded-lg text-sm font-bold ${isBusy ? 'bg-orange-500 text-white' : 'bg-white/15 text-white'}`}>⏸️</button>
+          <button onClick={() => { setTab('config'); setPanel(true); }} className="px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">⚙️</button>
+          <button onClick={() => setPanel(true)} className="lg:hidden px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">💬</button>
+          <button onClick={genSummary} disabled={loadingSum} className="px-3 py-2 rounded-lg text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊'}</button>
+          <button onClick={onExit} className="px-3 py-2 rounded-lg text-sm font-bold bg-red-600 text-white">{isGuest ? '📴' : '📴 Sair'}</button>
         </div>
       </div>
 
       <aside className={`bg-white flex flex-col lg:flex lg:w-96 lg:h-full lg:border-l ${panel ? 'fixed inset-x-0 bottom-0 h-[60dvh] z-40 rounded-t-2xl shadow-2xl lg:static lg:h-full lg:rounded-none lg:shadow-none' : 'hidden lg:flex'}`}>
         <div className="flex border-b shrink-0">
-          {(['chat', 'invite', 'analise'] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-sm font-bold ${tab === t ? 'text-dyona-purpleDark border-b-2 border-dyona-purpleDark' : 'text-gray-500'}`}>{t === 'chat' ? '💬 Chat' : t === 'invite' ? '🔗 Convites' : '📊 Análise'}</button>
+          {(['chat', 'invite', 'analise', 'config'] as const).map((t) => (
+            <button key={t} onClick={() => setTab(t)} className={`flex-1 py-3 text-xs font-bold ${tab === t ? 'text-dyona-purpleDark border-b-2 border-dyona-purpleDark' : 'text-gray-500'}`}>{t === 'chat' ? '💬' : t === 'invite' ? '🔗' : t === 'analise' ? '📊' : '⚙️'}</button>
           ))}
           <button onClick={() => setPanel(false)} className="lg:hidden px-3 text-gray-500 font-bold">✕</button>
         </div>
         <div className="flex-1 min-h-0 overflow-hidden">
           {tab === 'chat' && <Chat room={room} username={username} />}
           {tab === 'invite' && <InviteLink room={room} hostName={username} />}
-          {tab === 'analise' && (<div className="p-4 overflow-y-auto h-full"><h3 className="font-bold mb-2 text-dyona-dark">📊 Resumo Analítico</h3><p className="text-sm whitespace-pre-wrap text-gray-700">{summary || 'Clique em "📊 Resumo" para gerar o resumo analítico da reunião.'}</p></div>)}
+          {tab === 'analise' && (<div className="p-4 overflow-y-auto h-full"><h3 className="font-bold mb-2 text-dyona-dark">📊 Resumo Analítico</h3><p className="text-sm whitespace-pre-wrap text-gray-700">{summary || 'Clique em 📊 para gerar o resumo.'}</p></div>)}
+          {tab === 'config' && (
+            <div className="p-4 overflow-y-auto h-full space-y-4">
+              <h3 className="font-bold text-dyona-dark">⚙️ Dispositivos</h3>
+              {(['audioinput', 'videoinput', 'audiooutput'] as MediaDeviceKind[]).map((kind) => (
+                <label key={kind} className="block text-sm">
+                  <span className="text-gray-600">{kind === 'audioinput' ? '🎤 Microfone' : kind === 'videoinput' ? '📷 Câmera' : '🔊 Alto-falante'}</span>
+                  <select onChange={(e) => switchDevice(kind, e.target.value)} className="wash-input mt-1">
+                    {devices.filter((d) => d.kind === kind).map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || kind}</option>)}
+                  </select>
+                </label>
+              ))}
+              <h3 className="font-bold text-dyona-dark pt-2">🎭 Fundo da câmera</h3>
+              <div className="grid grid-cols-2 gap-2">
+                {[['none', 'Sem fundo'], ['blur', 'Desfoque leve'], ['blur2', 'Desfoque forte'], ['virtual', 'Fundo virtual']].map(([m, l]) => (
+                  <button key={m} onClick={() => applyBg(m)} className={`py-2 rounded-lg text-sm font-bold ${bg === m ? 'bg-dyona-purple text-white' : 'bg-gray-100 text-gray-700'}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </aside>
       <RoomAudioRenderer />
