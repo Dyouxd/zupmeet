@@ -104,15 +104,23 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const [bgOpen, setBgOpen] = useState(false);
   const chanRef = useRef<any>(null);
   const bgFileRef = useRef<HTMLInputElement>(null);
-  const rawRef = useRef<{ track: any; ms: MediaStreamTrack } | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const procRef = useRef<{ processor: any; cancel: () => void } | null>(null);
-  const modeRef = useRef<'raw' | 'proc'>('raw');
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => { setPanelOpen(typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches); }, []);
   useEffect(() => { if (devOpen) navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {}); }, [devOpen]);
-  useEffect(() => () => { procRef.current?.cancel(); procRef.current?.processor?.destroy?.().catch(() => {}); }, []);
+
+  useEffect(() => {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.style.display = 'none';
+    document.body.appendChild(v); hiddenVideoRef.current = v;
+    return () => { v.remove(); hiddenVideoRef.current = null; };
+  }, []);
+
+  useEffect(() => {
+    const tr = rk.localParticipant.getTrackPublication(Track.Source.Camera)?.track as any;
+    const v = hiddenVideoRef.current;
+    if (tr && v) { tr.attach(v); v.play().catch(() => {}); }
+  }, [camTracks, rk]);
 
   useEffect(() => {
     const ch = supabase.channel('live:' + room, { config: { broadcast: { self: false } } });
@@ -156,66 +164,18 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
   const toggleScreen = async () => { const lp = rk.localParticipant; if (!lp) return; const v = !screen; await lp.setScreenShareEnabled(v); setScreen(v); };
   async function switchDevice(kind: MediaDeviceKind, id: string) { try { await (rk as any).switchActiveDevice(kind, id); } catch { alert('Não foi possível trocar o dispositivo.'); } }
 
-  function ensureRaw(): HTMLVideoElement | null {
-    const lp = rk.localParticipant;
-    if (!rawRef.current) {
-      const t = lp.getTrackPublication(Track.Source.Camera)?.track as any;
-      if (!t) { alert('Ligue a câmera primeiro para aplicar o fundo.'); return null; }
-      rawRef.current = { track: t, ms: t.mediaStreamTrack as MediaStreamTrack };
-    }
-    let v = hiddenVideoRef.current;
-    if (!v) { v = document.createElement('video'); v.muted = true; v.playsInline = true; v.style.display = 'none'; document.body.appendChild(v); hiddenVideoRef.current = v; }
-    if (!v.srcObject) { v.srcObject = new MediaStream([rawRef.current.ms]); v.play().catch(() => {}); }
-    return v;
-  }
-
-  function startPump(v: HTMLVideoElement, processor: any) {
-    const canvas = canvasRef.current!;
-    let id = 0;
-    const loop = () => {
-      if (v.readyState >= 2 && typeof (window as any).VideoFrame !== 'undefined') {
-        try { const f = new (window as any).VideoFrame(v); processor.transform(f, { enqueue: () => {} }).catch(() => {}); } catch {}
-      }
-      id = v.requestVideoFrameCallback(loop);
-    };
-    id = v.requestVideoFrameCallback(loop);
-    procRef.current = { processor, cancel: () => v.cancelVideoFrameCallback(id) };
-  }
-
-  function stopProc() { procRef.current?.cancel(); procRef.current?.processor?.destroy?.().catch(() => {}); procRef.current = null; }
-
-  async function publishProcessed(canvas: HTMLCanvasElement) {
-    const lp = rk.localParticipant;
-    if (modeRef.current === 'proc' || !rawRef.current) return;
-    const msTrack = canvas.captureStream(30).getVideoTracks()[0];
-    await lp.unpublishTrack(rawRef.current.track, false);
-    await lp.publishTrack(msTrack, { source: Track.Source.Camera });
-    modeRef.current = 'proc';
-  }
-
-  async function publishRaw() {
-    const lp = rk.localParticipant;
-    if (modeRef.current === 'raw' || !rawRef.current) return;
-    const cur = lp.getTrackPublication(Track.Source.Camera)?.track as any;
-    if (cur) await lp.unpublishTrack(cur, true);
-    await lp.publishTrack(rawRef.current.ms, { source: Track.Source.Camera });
-    modeRef.current = 'raw';
-  }
-
   async function applyBg(mode: string) {
+    const lp = rk.localParticipant;
+    const tr = lp.getTrackPublication(Track.Source.Camera)?.track as any;
+    if (!tr) { alert('Ligue a câmera primeiro para aplicar o fundo.'); return; }
     setBg(mode);
     try {
-      if (mode === 'none') { stopProc(); await publishRaw(); return; }
-      const v = ensureRaw(); if (!v) return;
-      if (!canvasRef.current) { const c = document.createElement('canvas'); c.width = 640; c.height = 360; canvasRef.current = c; }
-      stopProc();
-      let processor: any;
-      if (mode === 'blur') processor = BackgroundBlur(12);
-      else if (mode === 'blur2') processor = BackgroundBlur(30);
-      else { let path = mode; if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); } processor = new BackgroundTransformer({ imagePath: path }); }
-      await processor.init({ inputElement: v, outputCanvas: canvasRef.current });
-      startPump(v, processor);
-      await publishProcessed(canvasRef.current);
+      if (mode === 'none') { await tr.stopProcessor(); return; }
+      if (mode === 'blur') { await tr.setProcessor(BackgroundBlur(12)); return; }
+      if (mode === 'blur2') { await tr.setProcessor(BackgroundBlur(30)); return; }
+      let path = mode;
+      if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); }
+      await tr.setProcessor(new BackgroundTransformer({ imagePath: path }));
     } catch (e: any) { alert('Falha no fundo: ' + (e?.message || e)); }
   }
 
@@ -271,7 +231,6 @@ function RoomInner({ room, username, isGuest, onExit }: any) {
         </div>
       </div>
 
-      {/* FITA LATERAL (expande / encolhe) */}
       <aside className={`fixed inset-y-0 right-0 z-40 flex overflow-hidden border-l border-white/10 bg-dyona-darker/85 backdrop-blur-md transition-all duration-300 lg:static lg:z-auto ${panelOpen ? 'w-[85vw] max-w-sm lg:w-96 lg:max-w-none' : 'w-10'}`}>
         <button onClick={() => setPanelOpen((o) => !o)} title={panelOpen ? 'Encolher chat' : 'Abrir chat'} className="w-10 shrink-0 flex items-center justify-center bg-white/5 hover:bg-white/15 text-white/70 hover:text-white">
           <span className="[writing-mode:vertical-rl] text-xs font-bold tracking-widest">{panelOpen ? '💬 FECHAR' : '💬 CHAT'}</span>
