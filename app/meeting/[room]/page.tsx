@@ -135,6 +135,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
   const bgFileRef = useRef<HTMLInputElement>(null);
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
   const rawMsRef = useRef<MediaStreamTrack | null>(null);
+  const procTrackRef = useRef<MediaStreamTrack | null>(null);
   const procRef = useRef<{ processor: any; cancel: () => void } | null>(null);
   const modeRef = useRef<'raw' | 'proc'>('raw');
 
@@ -197,7 +198,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
     return v;
   }
 
-  function startPump(v: HTMLVideoElement, processor: any, canvas: HTMLCanvasElement) {
+  function startPump(v: HTMLVideoElement, processor: any) {
     let id = 0;
     const loop = () => {
       if (v.readyState >= 2 && typeof (window as any).VideoFrame !== 'undefined') {
@@ -214,22 +215,28 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
   async function unpublishCamera() {
     const lp = rk.localParticipant;
     const pub = lp.getTrackPublication(Track.Source.Camera);
-    if (pub && pub.track) { try { await lp.unpublishTrack(pub.track, pub.track.mediaStreamTrack === rawMsRef.current ? false : true); } catch {} }
+    if (pub && pub.track) {
+      const isRaw = pub.track.mediaStreamTrack === rawMsRef.current;
+      try { await lp.unpublishTrack(pub.track, isRaw ? false : true); } catch {}
+    }
   }
 
   async function publishProcessed(canvas: HTMLCanvasElement) {
-    if (modeRef.current === 'proc') return;
     const lp = rk.localParticipant;
     await unpublishCamera();
+    try { procTrackRef.current?.stop(); } catch {}
     const msTrack = canvas.captureStream(30).getVideoTracks()[0];
+    procTrackRef.current = msTrack;
     await lp.publishTrack(msTrack, { source: Track.Source.Camera });
     modeRef.current = 'proc';
   }
 
   async function publishRaw() {
-    if (modeRef.current === 'raw' || !rawMsRef.current) return;
+    if (!rawMsRef.current) return;
     const lp = rk.localParticipant;
     await unpublishCamera();
+    try { procTrackRef.current?.stop(); } catch {}
+    procTrackRef.current = null;
     await lp.publishTrack(rawMsRef.current, { source: Track.Source.Camera });
     modeRef.current = 'raw';
   }
@@ -246,7 +253,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
       else if (mode === 'blur2') processor = BackgroundBlur(30);
       else { let path = mode; if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); } processor = new BackgroundTransformer({ imagePath: path }); }
       await processor.init({ inputElement: v, outputCanvas: canvas });
-      startPump(v, processor, canvas);
+      startPump(v, processor);
       await publishProcessed(canvas);
     } catch (e: any) { alert('Falha no fundo: ' + (e?.message || e)); }
   }
