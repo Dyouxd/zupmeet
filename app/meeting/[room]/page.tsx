@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { LiveKitRoom, RoomAudioRenderer, useParticipants, useRoomContext, useTracks } from '@livekit/components-react';
 import { Track } from 'livekit-client';
-import { BackgroundBlur, BackgroundTransformer } from '@livekit/track-processors';
+import { BackgroundTransformer } from '@livekit/track-processors';
 import '@livekit/components-styles';
 import Chat from '@/components/Chat';
 import InviteLink from '@/components/InviteLink';
@@ -84,9 +84,17 @@ function Tile({ trackRef, p, raised, busy, label, onPin, big, bgProps }: any) {
   );
 }
 
-function GateTab({ waiting, admitted, onAccept, onReject, onToggleAdmin }: any) {
+function GateTab({ waiting, admitted, onAccept, onReject, onToggleAdmin, mode, onSetMode }: any) {
   return (
     <div className="p-3 space-y-4 overflow-y-auto h-full">
+      <div className="bg-white/5 rounded-lg p-3">
+        <p className="text-xs text-white/60 mb-2">Modo de entrada nesta sala:</p>
+        <div className="flex gap-1">
+          <button onClick={() => onSetMode('moderated')} className={`flex-1 text-xs px-2 py-2 rounded font-bold ${mode === 'moderated' ? 'bg-dyona-purple text-white' : 'bg-white/10 text-white/70'}`}>🚪 Aprovar entrada</button>
+          <button onClick={() => onSetMode('open')} className={`flex-1 text-xs px-2 py-2 rounded font-bold ${mode === 'open' ? 'bg-dyona-green text-dyona-dark' : 'bg-white/10 text-white/70'}`}>🔓 Link livre</button>
+        </div>
+        <p className="text-[10px] text-white/40 mt-2">{mode === 'moderated' ? 'Cada pessoa espera sua aprovação.' : 'Qualquer pessoa com o link entra direto.'}</p>
+      </div>
       <div>
         <h3 className="text-sm font-bold text-yellow-300 mb-2">🕐 Aguardando ({waiting.length})</h3>
         {waiting.length === 0 && <p className="text-xs text-white/50">Ninguém esperando.</p>}
@@ -113,7 +121,7 @@ function GateTab({ waiting, admitted, onAccept, onReject, onToggleAdmin }: any) 
   );
 }
 
-function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted, onAccept, onReject, onToggleAdmin }: any) {
+function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted, onAccept, onReject, onToggleAdmin, mode, onSetMode }: any) {
   const rk = useRoomContext();
   const participants = useParticipants();
   const camTracks = useTracks([Track.Source.Camera]);
@@ -138,6 +146,9 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
   const procTrackRef = useRef<MediaStreamTrack | null>(null);
   const procRef = useRef<{ processor: any; cancel: () => void } | null>(null);
   const modeRef = useRef<'raw' | 'proc'>('raw');
+  const inCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const procCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pubCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => { setPanelOpen(typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches); }, []);
   useEffect(() => { if (devOpen) navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {}); }, [devOpen]);
@@ -199,10 +210,24 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
   }
 
   function startPump(v: HTMLVideoElement, processor: any) {
+    const inC = inCanvasRef.current!, procC = procCanvasRef.current!, pubC = pubCanvasRef.current!;
+    const ctxIn = inC.getContext('2d')!, ctxPub = pubC.getContext('2d')!;
     let id = 0;
+    const size = () => {
+      const w = v.videoWidth || 640, h = v.videoHeight || 360;
+      const s = Math.min(1, 960 / w);
+      const iw = Math.max(2, Math.round((w * s) / 2)), ih = Math.max(2, Math.round((h * s) / 2));
+      const pw = Math.max(2, Math.round(w * s)), ph = Math.max(2, Math.round(h * s));
+      if (inC.width !== iw) { inC.width = iw; inC.height = ih; pubC.width = pw; pubC.height = ph; }
+    };
     const loop = () => {
-      if (v.readyState >= 2 && typeof (window as any).VideoFrame !== 'undefined') {
-        try { const f = new (window as any).VideoFrame(v); processor.transform(f, { enqueue: () => {} }).catch(() => {}); } catch {}
+      if (v.readyState >= 2 && v.videoWidth > 0 && typeof (window as any).VideoFrame !== 'undefined') {
+        size();
+        try {
+          ctxIn.drawImage(v, 0, 0, inC.width, inC.height);
+          const f = new (window as any).VideoFrame(inC);
+          processor.transform(f, { enqueue: () => {} }).then(() => { try { ctxPub.drawImage(procC, 0, 0, pubC.width, pubC.height); } catch {} }).catch(() => {});
+        } catch {}
       }
       id = v.requestVideoFrameCallback(loop);
     };
@@ -225,7 +250,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
     const lp = rk.localParticipant;
     await unpublishCamera();
     try { procTrackRef.current?.stop(); } catch {}
-    const msTrack = canvas.captureStream(30).getVideoTracks()[0];
+    const msTrack = canvas.captureStream(24).getVideoTracks()[0];
     procTrackRef.current = msTrack;
     await lp.publishTrack(msTrack, { source: Track.Source.Camera });
     modeRef.current = 'proc';
@@ -247,14 +272,14 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
       if (mode === 'none') { stopProc(); await publishRaw(); return; }
       const v = ensureRaw(); if (!v) return;
       stopProc();
-      const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 360;
+      if (!inCanvasRef.current) { inCanvasRef.current = document.createElement('canvas'); procCanvasRef.current = document.createElement('canvas'); pubCanvasRef.current = document.createElement('canvas'); }
       let processor: any;
       if (mode === 'blur') processor = new BackgroundTransformer({ blurRadius: 12 });
       else if (mode === 'blur2') processor = new BackgroundTransformer({ blurRadius: 30 });
       else { let path = mode; if (mode.startsWith('http')) { const b = await (await fetch(mode)).blob(); path = URL.createObjectURL(b); } processor = new BackgroundTransformer({ imagePath: path }); }
-      await processor.init({ inputElement: v, outputCanvas: canvas });
+      await processor.init({ inputElement: v, outputCanvas: procCanvasRef.current });
       startPump(v, processor);
-      await publishProcessed(canvas);
+      await publishProcessed(pubCanvasRef.current!);
     } catch (e: any) { stopProc(); try { await publishRaw(); } catch {} setBg('none'); alert('Falha no fundo: ' + (e?.message || e) + ' — sua câmera foi restaurada.'); }
   }
 
@@ -268,8 +293,12 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
 
   async function genSummary() {
     setLoadingSum(true); setSumOpen(true);
-    try { const r = await fetch('/api/summarize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room }) }); const d = await r.json(); setSummary(d.summary || d.error || 'Nada para resumir.'); }
-    catch { setSummary('Erro ao gerar resumo.'); }
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const r = await fetch('/api/summarize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, ownerId: sess.session?.user.id || null, ownerEmail: sess.session?.user.email || username }) });
+      const d = await r.json();
+      setSummary(d.summary || d.error || 'Nada para resumir.');
+    } catch { setSummary('Erro ao gerar resumo.'); }
     setLoadingSum(false);
   }
 
@@ -336,7 +365,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
             <div className="flex-1 min-h-0 overflow-hidden">
               {tab === 'chat' && <Chat room={room} username={username} />}
               {tab === 'invite' && <InviteLink room={room} hostName={username} />}
-              {tab === 'gate' && isAdmin && <GateTab waiting={waiting} admitted={admitted} onAccept={onAccept} onReject={onReject} onToggleAdmin={onToggleAdmin} />}
+              {tab === 'gate' && isAdmin && <GateTab waiting={waiting} admitted={admitted} onAccept={onAccept} onReject={onReject} onToggleAdmin={onToggleAdmin} mode={mode} onSetMode={onSetMode} />}
             </div>
           </div>
         )}
@@ -394,6 +423,7 @@ export default function Meeting() {
   const [rows, setRows] = useState<any[]>([]);
   const [gate, setGate] = useState<any>(null);
   const [gateReady, setGateReady] = useState(false);
+  const [mode, setMode] = useState('moderated');
 
   const isAdmin = !!gate?.is_admin;
   const waiting = rows.filter((r) => r.status === 'waiting');
@@ -411,6 +441,7 @@ export default function Meeting() {
       else if (data.session) setUsername(data.session.user.user_metadata?.full_name || data.session.user.email || 'Participante');
       setLoadingAuth(false);
     });
+    supabase.from('room_settings').select('mode').eq('room', room).maybeSingle().then(({ data }) => { if (data) setMode(data.mode); });
   }, []);
 
   useEffect(() => {
@@ -420,18 +451,27 @@ export default function Meeting() {
 
   useEffect(() => { if (username && gateReady) { const me = rows.find((r) => r.name === username); if (me) setGate(me); } }, [rows, username, gateReady]);
 
+  async function onSetMode(m: string) {
+    setMode(m);
+    await supabase.from('room_settings').upsert({ room, mode: m });
+  }
+
   async function join() {
     if (!username.trim()) return; setError('');
     try {
       const { data: sess } = await supabase.auth.getSession();
       const sched = await supabase.from('scheduled_meetings').select('host_email').eq('room', room).maybeSingle();
       const forceHost = !!(sess.session && sched.data && sched.data.host_email === sess.session.user.email);
+      const { data: setRow } = await supabase.from('room_settings').select('mode').eq('room', room).maybeSingle();
+      const m = setRow?.mode || 'moderated';
+      setMode(m);
       const all = await fetchRows();
       const mine = all.find((r: any) => r.name === username.trim());
       if (mine) { setGate(mine); }
       else {
         const isFirst = all.length === 0;
-        const { data: created, error: e2 } = await supabase.from('lobby').insert({ room, name: username.trim(), status: isFirst || forceHost ? 'admitted' : 'waiting', is_admin: isFirst || forceHost }).select().single();
+        const autoIn = isFirst || forceHost || m === 'open';
+        const { data: created, error: e2 } = await supabase.from('lobby').insert({ room, name: username.trim(), status: autoIn ? 'admitted' : 'waiting', is_admin: isFirst || forceHost }).select().single();
         if (e2) { setError('Erro na portaria: ' + e2.message); return; }
         setGate(created);
       }
@@ -498,7 +538,7 @@ export default function Meeting() {
 
   return (
     <LiveKitRoom video audio token={token} serverUrl={url} connect data-lk-theme="default" className="h-dvh">
-      <RoomInner room={room} username={username} isGuest={isGuest} onExit={() => router.push(isGuest ? '/' : '/dashboard')} isAdmin={isAdmin} waiting={waiting} admitted={admitted} onAccept={onAccept} onReject={onReject} onToggleAdmin={onToggleAdmin} />
+      <RoomInner room={room} username={username} isGuest={isGuest} onExit={() => router.push(isGuest ? '/' : '/dashboard')} isAdmin={isAdmin} waiting={waiting} admitted={admitted} onAccept={onAccept} onReject={onReject} onToggleAdmin={onToggleAdmin} mode={mode} onSetMode={onSetMode} />
     </LiveKitRoom>
   );
 }

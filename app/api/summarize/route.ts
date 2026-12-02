@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { summarizeMeeting, transcribeAudio } from '@/lib/ai';
 
 export async function POST(req: NextRequest) {
-  const { room } = await req.json();
+  const { room, ownerId, ownerEmail } = await req.json();
   try {
     const { data: msgs } = await supabaseAdmin.from('messages').select('*').eq('room', room).order('created_at', { ascending: true });
     const lines: string[] = [];
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
     }
     if (lines.length === 0) return NextResponse.json({ summary: 'Ainda não há mensagens nesta reunião para resumir.' });
     const summary = await summarizeMeeting(lines.join('\n'));
-    await supabaseAdmin.from('summaries').insert({ room, summary });
+    await supabaseAdmin.from('summaries').insert({ room, summary, owner_id: ownerId || null, owner_email: ownerEmail || null });
     return NextResponse.json({ summary });
   } catch (e: any) { return NextResponse.json({ error: 'Falha no resumo: ' + (e?.message || e) }); }
 }
