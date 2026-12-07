@@ -8,6 +8,12 @@ import '@livekit/components-styles';
 import Chat from '@/components/Chat';
 import InviteLink from '@/components/InviteLink';
 import TermsModal from '@/components/TermsModal';
+import MeetingRecorder from '@/components/MeetingRecorder';
+import { formatLines, isHeading, downloadDoc, downloadPdf } from '@/lib/report';
+import MeetingRecorder from '@/components/MeetingRecorder';
+import { formatLines, isHeading, downloadDoc, downloadPdf } from '@/lib/report';
+import MeetingRecorder from '@/components/MeetingRecorder';
+import { formatLines, isHeading, downloadDoc, downloadPdf } from '@/lib/report';
 import { supabase } from '@/lib/supabaseClient';
 
 const BG_PRESETS = [
@@ -315,6 +321,9 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
     <div className="flex flex-col lg:flex-row h-dvh overflow-hidden bg-dyona-darker">
       <style jsx>{`@keyframes blinkAlert{0%{background:#FFD400;color:#000}33%{background:#1E90FF;color:#fff}66%{background:#FF2D2D;color:#fff}100%{background:#FFD400;color:#000}}.alert-blink{animation:blinkAlert 1.1s steps(1) infinite}`}</style>
       <input ref={bgFileRef} type="file" accept="image/*" hidden onChange={onBgFile} />
+      <MeetingRecorder room={room} enabled={isAdmin} />
+      <MeetingRecorder room={room} enabled={isAdmin} />
+      <MeetingRecorder room={room} enabled={isAdmin} />
 
       {isAdmin && waiting.length > 0 && (
         <button onClick={() => { setTab('gate'); setPanelOpen(true); }} className="alert-blink fixed bottom-4 left-4 z-50 px-4 py-2 rounded-full font-bold shadow-2xl border-2 border-white/40">
@@ -378,7 +387,17 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
               <h3 className="font-bold text-white">📊 Resumo Analítico</h3>
               <button onClick={() => setSumOpen(false)} className="text-white/60 hover:text-white">✕</button>
             </div>
-            <p className="text-sm whitespace-pre-wrap text-white/80">{summary || 'Gerando...'}</p>
+            <div className="space-y-1 mb-4">
+              {summary ? formatLines(summary).map((l, i) => (
+                <p key={i} className={isHeading(l) ? 'text-sm font-bold text-dyona-green mt-3' : 'text-sm text-white/80 pl-2'}>{l}</p>
+              )) : <p className="text-sm text-white/60">Gerando...</p>}
+            </div>
+            {summary && (
+              <div className="flex gap-2">
+                <button onClick={() => downloadPdf(room, new Date().toISOString(), summary)} className="flex-1 py-2 bg-red-600 text-white rounded-lg text-sm font-bold">⬇ PDF</button>
+                <button onClick={() => downloadDoc(room, new Date().toISOString(), summary)} className="flex-1 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold">⬇ DOC</button>
+              </div>
+            )}
           </div>
         </div>
       )}
