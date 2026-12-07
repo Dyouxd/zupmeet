@@ -88,12 +88,12 @@ function GateTab({ waiting, admitted, onAccept, onReject, onToggleAdmin, mode, o
   return (
     <div className="p-3 space-y-4 overflow-y-auto h-full">
       <div className="bg-white/5 rounded-lg p-3">
-        <p className="text-xs text-white/60 mb-2">Modo de entrada nesta sala:</p>
+        <p className="text-xs text-white/60 mb-2">Tipo da sala:</p>
         <div className="flex gap-1">
-          <button onClick={() => onSetMode('moderated')} className={`flex-1 text-xs px-2 py-2 rounded font-bold ${mode === 'moderated' ? 'bg-dyona-purple text-white' : 'bg-white/10 text-white/70'}`}>🚪 Aprovar entrada</button>
-          <button onClick={() => onSetMode('open')} className={`flex-1 text-xs px-2 py-2 rounded font-bold ${mode === 'open' ? 'bg-dyona-green text-dyona-dark' : 'bg-white/10 text-white/70'}`}>🔓 Link livre</button>
+          <button onClick={() => onSetMode('private')} className={`flex-1 text-xs px-2 py-2 rounded font-bold ${mode !== 'public' ? 'bg-dyona-purple text-white' : 'bg-white/10 text-white/70'}`}>🔒 Privada</button>
+          <button onClick={() => onSetMode('public')} className={`flex-1 text-xs px-2 py-2 rounded font-bold ${mode === 'public' ? 'bg-dyona-green text-dyona-dark' : 'bg-white/10 text-white/70'}`}>🔓 Pública</button>
         </div>
-        <p className="text-[10px] text-white/40 mt-2">{mode === 'moderated' ? 'Cada pessoa espera sua aprovação.' : 'Qualquer pessoa com o link entra direto.'}</p>
+        <p className="text-[10px] text-white/40 mt-2">{mode === 'public' ? 'Qualquer pessoa com o link entra direto.' : 'Cada pessoa espera aprovação de um admin.'}</p>
       </div>
       <div>
         <h3 className="text-sm font-bold text-yellow-300 mb-2">🕐 Aguardando ({waiting.length})</h3>
@@ -309,7 +309,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
   const n = participants.length;
   const grid = n <= 1 ? 'grid-cols-1' : n === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2';
   const label = (p: any) => `${p.identity}${p.isLocal ? ' (você)' : ''}`;
-  const tabs: ('chat' | 'invite' | 'gate')[] = isAdmin ? ['chat', 'invite', 'gate'] : ['chat', 'invite'];
+  const tabs: ('chat' | 'invite' | 'gate')[] = isAdmin ? ['chat', 'invite', 'gate'] : ['chat'];
 
   return (
     <div className="flex flex-col lg:flex-row h-dvh overflow-hidden bg-dyona-darker">
@@ -336,15 +336,15 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
           </div>
         )}
 
-        <div className="shrink-0 bg-black/95 px-2 py-2 flex flex-wrap items-center justify-center gap-2 border-t border-white/10">
-          <button onClick={toggleMic} title="Microfone" className={`px-3 py-2 rounded-lg text-sm font-bold ${mic ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{mic ? '🎤' : '🔇'}</button>
-          <button onClick={toggleCam} title="Câmera" className={`px-3 py-2 rounded-lg text-sm font-bold ${cam ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{cam ? '📷' : '🚫'}</button>
-          <button onClick={toggleScreen} title="Compartilhar tela" className={`px-3 py-2 rounded-lg text-sm font-bold ${screen ? 'bg-green-600 text-white' : 'bg-white/15 text-white'}`}>🖥️</button>
-          <button onClick={toggleHand} title="Levantar a mão" className={`px-3 py-2 rounded-lg text-sm font-bold ${hands[username] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋</button>
-          <button onClick={toggleBusy} title="Ficar ocupado (congela imagem)" className={`px-3 py-2 rounded-lg text-sm font-bold ${isBusy ? 'bg-orange-500 text-white' : 'bg-white/15 text-white'}`}>⏸️</button>
-          <button onClick={() => setDevOpen(true)} title="Dispositivos" className="px-3 py-2 rounded-lg text-sm font-bold bg-white/15 text-white">⚙️</button>
-          <button onClick={genSummary} disabled={loadingSum} title="Resumo analítico" className="px-3 py-2 rounded-lg text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊'}</button>
-          <button onClick={onExit} className="px-3 py-2 rounded-lg text-sm font-bold bg-red-600 text-white">{isGuest ? '📴' : '📴 Sair'}</button>
+        <div className="shrink-0 bg-black/95 px-2 py-2 flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:justify-center sm:overflow-x-visible border-t border-white/10">
+          <button onClick={toggleMic} title="Microfone" className={`shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold ${mic ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{mic ? '🎤' : '🔇'}</button>
+          <button onClick={toggleCam} title="Câmera" className={`shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold ${cam ? 'bg-white/15 text-white' : 'bg-red-600 text-white'}`}>{cam ? '📷' : '🚫'}</button>
+          <button onClick={toggleScreen} title="Compartilhar tela" className={`shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold ${screen ? 'bg-green-600 text-white' : 'bg-white/15 text-white'}`}>🖥️</button>
+          <button onClick={toggleHand} title="Levantar a mão" className={`shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold ${hands[username] ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}>✋</button>
+          <button onClick={toggleBusy} title="Ficar ocupado (congela imagem)" className={`shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold ${isBusy ? 'bg-orange-500 text-white' : 'bg-white/15 text-white'}`}>⏸️</button>
+          <button onClick={() => setDevOpen(true)} title="Dispositivos" className="shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold bg-white/15 text-white">⚙️</button>
+          <button onClick={genSummary} disabled={loadingSum} title="Resumo analítico" className="shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold bg-dyona-purple text-white disabled:opacity-50">{loadingSum ? '…' : '📊'}</button>
+          <button onClick={onExit} className="shrink-0 px-2.5 py-2 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-bold bg-red-600 text-white">{isGuest ? '📴' : '📴 Sair'}</button>
         </div>
       </div>
 
@@ -364,7 +364,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
             </div>
             <div className="flex-1 min-h-0 overflow-hidden">
               {tab === 'chat' && <Chat room={room} username={username} />}
-              {tab === 'invite' && <InviteLink room={room} hostName={username} />}
+              {tab === 'invite' && isAdmin && <InviteLink room={room} hostName={username} />}
               {tab === 'gate' && isAdmin && <GateTab waiting={waiting} admitted={admitted} onAccept={onAccept} onReject={onReject} onToggleAdmin={onToggleAdmin} mode={mode} onSetMode={onSetMode} />}
             </div>
           </div>
@@ -413,6 +413,8 @@ export default function Meeting() {
   const { room } = useParams<{ room: string }>();
   const search = useSearchParams();
   const isGuest = search.get('guest') === '1';
+  const accLink = search.get('acc') === '1';
+  const modeParam = search.get('mode');
   const router = useRouter();
   const [token, setToken] = useState(''); const [url, setUrl] = useState('');
   const [username, setUsername] = useState('');
@@ -423,7 +425,7 @@ export default function Meeting() {
   const [rows, setRows] = useState<any[]>([]);
   const [gate, setGate] = useState<any>(null);
   const [gateReady, setGateReady] = useState(false);
-  const [mode, setMode] = useState('moderated');
+  const [mode, setMode] = useState('private');
 
   const isAdmin = !!gate?.is_admin;
   const waiting = rows.filter((r) => r.status === 'waiting');
@@ -462,15 +464,18 @@ export default function Meeting() {
       const { data: sess } = await supabase.auth.getSession();
       const sched = await supabase.from('scheduled_meetings').select('host_email').eq('room', room).maybeSingle();
       const forceHost = !!(sess.session && sched.data && sched.data.host_email === sess.session.user.email);
-      const { data: setRow } = await supabase.from('room_settings').select('mode').eq('room', room).maybeSingle();
-      const m = setRow?.mode || 'moderated';
-      setMode(m);
       const all = await fetchRows();
+      const isFirst = all.length === 0;
+      let m = 'private';
+      const { data: setRow } = await supabase.from('room_settings').select('mode').eq('room', room).maybeSingle();
+      if (setRow) m = setRow.mode;
+      else if (isFirst && modeParam) m = modeParam === 'public' ? 'public' : 'private';
+      if (isFirst) { await supabase.from('room_settings').upsert({ room, mode: m }); }
+      setMode(m);
       const mine = all.find((r: any) => r.name === username.trim());
       if (mine) { setGate(mine); }
       else {
-        const isFirst = all.length === 0;
-        const autoIn = isFirst || forceHost || m === 'open';
+        const autoIn = isFirst || forceHost || m === 'public' || accLink;
         const { data: created, error: e2 } = await supabase.from('lobby').insert({ room, name: username.trim(), status: autoIn ? 'admitted' : 'waiting', is_admin: isFirst || forceHost }).select().single();
         if (e2) { setError('Erro na portaria: ' + e2.message); return; }
         setGate(created);

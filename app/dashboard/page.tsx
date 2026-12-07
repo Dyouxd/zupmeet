@@ -17,6 +17,7 @@ function formatLines(text: string): string[] {
 export default function Dashboard() {
   const [user, setUser] = useState<any>(null);
   const [roomName, setRoomName] = useState('');
+  const [vis, setVis] = useState('private');
   const [summaries, setSummaries] = useState<any[]>([]);
   const [scheduled, setScheduled] = useState<any[]>([]);
   const [viewSum, setViewSum] = useState<any>(null);
@@ -68,8 +69,12 @@ export default function Dashboard() {
       <section className="max-w-4xl mx-auto p-6 space-y-6">
         <div className="glass p-6">
           <h2 className="text-lg font-bold mb-3 text-dyona-dark">⚡ Iniciar Reunião Imediata</h2>
-          <div className="flex gap-3">
+          <div className="flex flex-col sm:flex-row gap-3">
             <input className="wash-input" placeholder="Nome da sala" value={roomName} onChange={(e) => setRoomName(e.target.value)} />
+            <select value={vis} onChange={(e) => setVis(e.target.value)} className="wash-input sm:w-48">
+              <option value="private">🔒 Privada (aprovar)</option>
+              <option value="public">🔓 Pública (direto)</option>
+            </select>
             <button onClick={() => { const n = roomName.trim(); if (!n) return; const code = Math.random().toString(36).slice(2, 8); router.push(`/meeting/${encodeURIComponent(n.toLowerCase().replace(/\s+/g, '-') + '-' + code)}`); }} className="px-6 py-3 bg-dyona-purple text-white rounded-lg font-bold whitespace-nowrap">Iniciar Agora</button>
           </div>
         </div>
