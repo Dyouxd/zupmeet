@@ -1,21 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { summarizeMeeting, transcribeAudio } from '@/lib/ai';
+import { extractAnalysis, summarizeMeeting, transcribeAudio } from '@/lib/ai';
+import { renderAnalysis } from '@/lib/report';
 
 export async function POST(req: NextRequest) {
   const { room, ownerId, ownerEmail } = await req.json();
   try {
-    const { data: msgs } = await supabaseAdmin.from('messages').select('*').eq('room', room).order('created_at', { ascending: true });
-    const lines: string[] = [];
-    for (const m of msgs || []) {
-      if (m.type === 'text') lines.push(`${m.sender}: ${m.content}`);
-      else if (m.type === 'hand') lines.push(`[${m.sender} ${m.content === 'up' ? 'levantou' : 'baixou'} a mão]`);
-      else if (m.type === 'audio') { try { const buf = Buffer.from(await (await fetch(m.content)).arrayBuffer()); lines.push(`${m.sender} (áudio): ${await transcribeAudio(buf)}`); } catch { lines.push(`${m.sender} enviou um áudio.`); } }
-      else lines.push(`${m.sender} enviou um arquivo (${m.file_name || 'anexo'}).`);
+    const parts: string[] = [];
+    const { data: audios } = await supabaseAdmin.from('meeting_audio').select('url').eq('room', room).order('created_at', { ascending: true });
+    for (const a of audios || []) {
+      try { const buf = Buffer.from(await (await fetch(a.url)).arrayBuffer()); const t = await transcribeAudio(buf); if (t) parts.push('[FALA NA CHAMADA] ' + t); } catch {}
     }
-    if (lines.length === 0) return NextResponse.json({ summary: 'Ainda não há mensagens nesta reunião para resumir.' });
-    const summary = await summarizeMeeting(lines.join('\n'));
+    const { data: msgs } = await supabaseAdmin.from('messages').select('*').eq('room', room).order('created_at', { ascending: true });
+    for (const m of msgs || []) {
+      if (m.type === 'text') parts.push(`[CHAT] ${m.sender}: ${m.content}`);
+      else if (m.type === 'audio') { try { const buf = Buffer.from(await (await fetch(m.content)).arrayBuffer()); parts.push(`[CHAT-ÁUDIO] ${m.sender}: ${await transcribeAudio(buf)}`); } catch {} }
+    }
+    if (parts.length === 0) return NextResponse.json({ summary: 'Ainda não há fala nem mensagens registradas nesta reunião.' });
+    const transcript = parts.join('\n');
+    const analysis = await extractAnalysis(transcript);
+    const summary = analysis ? renderAnalysis(analysis) : await summarizeMeeting(transcript);
     await supabaseAdmin.from('summaries').insert({ room, summary, owner_id: ownerId || null, owner_email: ownerEmail || null });
-    return NextResponse.json({ summary });
+    let pautas: any[] = [];
+    if (analysis?.pautas?.length) {
+      const rows = analysis.pautas.map((p: any) => ({
+        room, owner_id: ownerId || null,
+        titulo: p.titulo || 'Pauta',
+        discussao: p.discussao || '',
+        decisoes: (p.decisoes || []).join(' '),
+        acoes: (p.acoes || []).map((x: any) => ({ texto: x.texto || '', responsavel: x.responsavel || '', prazo: x.prazo || '', done: false })),
+        status: 'aberta',
+      }));
+      const { data } = await supabaseAdmin.from('pautas').insert(rows).select();
+      pautas = data || [];
+    }
+    return NextResponse.json({ summary, pautas });
   } catch (e: any) { return NextResponse.json({ error: 'Falha no resumo: ' + (e?.message || e) }); }
 }
