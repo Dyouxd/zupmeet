@@ -70,7 +70,7 @@ function BgMenu({ bgProps }: any) {
 function Tile({ trackRef, p, raised, busy, label, onPin, big, bgProps }: any) {
   const ref = useRef<HTMLDivElement>(null);
   return (
-    <div ref={ref} className={`relative min-h-0 overflow-hidden rounded-xl bg-black ${big ? 'flex-1' : ''}`}>
+    <div ref={ref} className={`relative min-h-0 h-full overflow-hidden rounded-xl bg-black ${big ? '!h-auto flex-1' : ''}`}>
       {busy?.frame ? (<img src={busy.frame} className="w-full h-full object-contain opacity-70" alt="" />)
         : trackRef ? <TrackVideo trackRef={trackRef} />
         : (<div className="w-full h-full flex items-center justify-center text-white text-5xl font-bold bg-gradient-to-br from-dyona-purpleDark to-dyona-darker">{(p?.identity || '?').charAt(0).toUpperCase()}</div>)}
@@ -311,6 +311,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, logged, waiting, 
   const main = share || pinnedTrack;
   const n = participants.length;
   const grid = n <= 1 ? 'grid-cols-1' : n === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2';
+  const tileH = n <= 1 ? 'h-full' : n === 2 ? 'h-[44dvh] sm:h-full' : 'h-[38dvh] sm:h-full';
   const label = (p: any) => `${p.identity}${p.isLocal ? ' (você)' : ''}`;
   const tabs: ('chat' | 'invite' | 'gate')[] = isAdmin ? ['chat', 'invite', 'gate'] : ['chat'];
   const canIA = isAdmin && logged;
@@ -330,17 +331,17 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, logged, waiting, 
         </button>
       )}
 
-      <div className="flex flex-col flex-1 min-h-0">
+      <div className="flex flex-col flex-1 min-h-0 min-w-0">
         {main ? (
           <div className="flex-1 min-h-0 flex flex-col gap-2 p-2">
             <Tile trackRef={main} p={main.participant} raised={!!hands[main.participant.identity]} busy={busy[main.participant.identity]} label={label(main.participant) + (main.source === Track.Source.ScreenShare ? ' • tela' : '')} big onPin={() => setPinned(null)} bgProps={bgProps} />
             <div className="shrink-0 h-24 flex gap-2 overflow-x-auto">
-              {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className="w-36 shrink-0"><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} /></div>); })}
+              {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className="w-36 h-full shrink-0"><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} /></div>); })}
             </div>
           </div>
         ) : (
           <div className={`flex-1 min-h-0 grid ${grid} gap-2 p-2 overflow-y-auto sm:overflow-hidden sm:auto-rows-fr`}>
-            {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className={`min-h-0 ${n <= 1 ? 'h-full' : 'h-[42dvh] sm:h-full'}`}><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} /></div>); })}
+            {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className={`min-h-0 ${tileH}`}><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} /></div>); })}
           </div>
         )}
 
@@ -356,7 +357,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, logged, waiting, 
         </div>
       </div>
 
-      <aside className={`fixed inset-y-0 right-0 z-40 flex overflow-hidden border-l border-white/10 bg-dyona-darker/85 backdrop-blur-md transition-all duration-300 lg:static lg:z-auto ${panelOpen ? 'w-[85vw] max-w-sm lg:w-96 lg:max-w-none' : 'w-10'}`}>
+      <aside className={`${panelOpen ? 'fixed inset-y-0 right-0 z-40 w-[85vw] max-w-sm lg:static lg:z-auto lg:w-96 lg:max-w-none' : 'relative shrink-0 w-10'} flex overflow-hidden border-l border-white/10 bg-dyona-darker/85 backdrop-blur-md transition-all duration-300`}>
         <button onClick={() => setPanelOpen((o) => !o)} title={panelOpen ? 'Encolher' : 'Abrir'} className="w-10 shrink-0 flex items-center justify-center bg-white/5 hover:bg-white/15 text-white/70 hover:text-white">
           <span className="[writing-mode:vertical-rl] text-xs font-bold tracking-widest">{panelOpen ? '💬 FECHAR' : '💬 CHAT'}</span>
         </button>
