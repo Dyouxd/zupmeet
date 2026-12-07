@@ -73,6 +73,5 @@ export default function MeetingRecorder({ room, enabled }: { room: string; enabl
     sourcesRef.current.forEach((src, key) => { if (!seen.has(key)) { try { src.disconnect(); } catch {} sourcesRef.current.delete(key); } });
   }, [micTracks]);
 
-  if (!enabled || !rec) return null;
-  return <div className="fixed top-3 left-3 z-50 bg-red-600 text-white text-xs px-3 py-1 rounded-full font-bold animate-pulse shadow-lg">🔴 Gravando a voz da reunião</div>;
+  return null;
 }

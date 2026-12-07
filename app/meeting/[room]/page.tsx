@@ -141,6 +141,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [bg, setBg] = useState('none');
   const [bgOpen, setBgOpen] = useState(false);
+  const [iaOn, setIaOn] = useState(false);
   const chanRef = useRef<any>(null);
   const bgFileRef = useRef<HTMLInputElement>(null);
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -318,7 +319,8 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, waiting, admitted
       <style jsx>{`@keyframes blinkAlert{0%{background:#FFD400;color:#000}33%{background:#1E90FF;color:#fff}66%{background:#FF2D2D;color:#fff}100%{background:#FFD400;color:#000}}.alert-blink{animation:blinkAlert 1.1s steps(1) infinite}`}</style>
       <input ref={bgFileRef} type="file" accept="image/*" hidden onChange={onBgFile} />
 
-      <MeetingRecorder room={room} enabled={isAdmin} />
+      <MeetingRecorder room={room} enabled={iaOn} />
+      <button onClick={() => { if (iaOn) { setIaOn(false); setTimeout(() => genSummary(), 900); } else { setIaOn(true); } }} title={iaOn ? 'Parar gravação e gerar análise' : 'Gravar a voz e gerar análise'} className={'fixed top-3 left-3 z-50 px-3 py-2 rounded-full text-xs font-bold shadow-lg ' + (iaOn ? 'bg-red-600 text-white animate-pulse' : 'bg-dyona-purple text-white')}>{iaOn ? '⏹ IA' : '🤖 IA'}</button>
       {isAdmin && waiting.length > 0 && (
         <button onClick={() => { setTab('gate'); setPanelOpen(true); }} className="alert-blink fixed bottom-4 left-4 z-50 px-4 py-2 rounded-full font-bold shadow-2xl border-2 border-white/40">
           🔔 {waiting.length} pessoa(s) esperando — ABRIR PORTARIA
