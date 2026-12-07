@@ -80,7 +80,7 @@ function Tile({ trackRef, p, raised, busy, label, onPin, big, bgProps }: any) {
       {p?.isLocal && bgProps && <BgMenu bgProps={bgProps} />}
       <div className="absolute top-2 right-2 flex gap-1">
         {onPin && <button onClick={onPin} title="Fixar / aumentar este vídeo" className="bg-black/60 hover:bg-black/80 text-white w-7 h-7 rounded text-xs">📌</button>}
-        <button onClick={() => ref.current?.requestFullscreen?.()} title="Tela cheia" className="bg-black/60 hover:bg-black/80 text-white w-7 h-7 rounded text-xs">⛶</button>
+        <button onClick={() => ref.current?.requestFullscreen?.()} title="Tela cheia" className="bg-black/60 hover:bg-black/80 text-white w-7 h-7 rounded flex items-center justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
     </div>
   );
@@ -321,7 +321,7 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, logged, waiting, 
       <input ref={bgFileRef} type="file" accept="image/*" hidden onChange={onBgFile} />
       <MeetingRecorder room={room} enabled={iaOn} />
       {canIA && (
-        <button onClick={() => { if (iaOn) { setIaOn(false); setTimeout(() => genSummary(), 900); } else { setIaOn(true); } }} title={iaOn ? 'Parar gravação e gerar análise' : 'Gravar a voz e gerar análise'} className={'fixed top-3 left-3 z-50 px-3 py-2 rounded-full text-xs font-bold shadow-lg ' + (iaOn ? 'bg-red-600 text-white animate-pulse' : 'bg-dyona-purple text-white')}>{iaOn ? '⏹ IA' : '🤖 IA'}</button>
+        <button onClick={() => { if (iaOn) { setIaOn(false); setTimeout(() => genSummary(), 900); } else { setIaOn(true); } }} title={iaOn ? 'Parar gravação e gerar análise' : 'Gravar a voz e gerar análise'} className={'fixed top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-2 rounded-full text-xs font-bold shadow-lg ' + (iaOn ? 'bg-red-600 text-white animate-pulse' : 'bg-dyona-purple text-white')}>{iaOn ? '⏹ IA' : '🤖 IA'}</button>
       )}
 
       {isAdmin && waiting.length > 0 && (
@@ -339,8 +339,8 @@ function RoomInner({ room, username, isGuest, onExit, isAdmin, logged, waiting, 
             </div>
           </div>
         ) : (
-          <div className={`flex-1 min-h-0 grid ${grid} auto-rows-fr gap-2 p-2`}>
-            {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return <Tile key={p.sid} trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} />; })}
+          <div className={`flex-1 min-h-0 grid ${grid} gap-2 p-2 overflow-y-auto sm:overflow-hidden sm:auto-rows-fr`}>
+            {participants.map((p: any) => { const t = camTracks.find((x: any) => x.participant.sid === p.sid); return (<div key={p.sid} className={`min-h-0 ${n <= 1 ? 'h-full' : 'h-[42dvh] sm:h-full'}`}><Tile trackRef={t} p={p} raised={!!hands[p.identity]} busy={busy[p.identity]} label={label(p)} onPin={() => setPinned(p.sid)} bgProps={bgProps} /></div>); })}
           </div>
         )}
 
